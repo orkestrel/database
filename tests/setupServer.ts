@@ -4,8 +4,6 @@ import { createDatabase, createMemoryDriver, isDatabaseError, StorageRecorder } 
 import type {
 	Matrix,
 	MatrixCase,
-	MatrixOutcome,
-	MatrixSubject,
 	MatrixTransitionOptions,
 	MatrixValue,
 	StateScenario,
@@ -37,6 +35,7 @@ import {
 	readPlannedRows,
 } from '@src/core'
 import {
+	buildMatrixSubjects,
 	collect,
 	createTeardown,
 	executeScenarios,
@@ -2843,79 +2842,6 @@ export function runNodeProbe(directory: string, filename: string, source: string
 		throw new Error(`Node probe '${filename}' exited with ${String(result.status)}: ${output}`)
 	}
 	return output
-}
-
-/**
- * Returns a shallow copy of a {@link Matrix} with one rule row removed by `id` (for negative-control testing).
- *
- * @param matrix - The source matrix
- * @param id - The row identifier to drop
- * @returns A matrix copy lacking that row
- */
-export function dropMatrixRow(matrix: Matrix, id: string): Matrix {
-	return {
-		...matrix,
-		rows: matrix.rows.filter((row) => row.id !== id),
-	}
-}
-
-/**
- * Returns a copy of a {@link Matrix} whose matching row replaces its active or ruled outcomes (for negative-control testing).
- *
- * @param matrix - The source matrix
- * @param id - The row identifier to update
- * @param outcomes - Replacement outcomes
- * @param time - Whether to replace `'ruled'` outcomes or `'today'` overrides; defaults to `'ruled'`
- * @returns A matrix copy with the row's outcomes replaced
- */
-export function replaceMatrixOutcomes(
-	matrix: Matrix,
-	id: string,
-	outcomes: readonly MatrixOutcome[],
-): Matrix {
-	return {
-		...matrix,
-		rows: matrix.rows.map((row) => (row.id === id ? { ...row, outcomes } : row)),
-	}
-}
-
-/**
- * Appends a cloned row carrying conflicting outcome(s) under a fresh `id` (for negative-control testing).
- *
- * @param matrix - The source matrix
- * @param sourceId - The existing row identifier to clone checks from
- * @param conflictId - The new row identifier to append
- * @param outcomes - Conflicting outcomes for the appended row
- * @returns A matrix copy carrying the conflicting row
- */
-export function appendMatrixConflict(
-	matrix: Matrix,
-	sourceId: string,
-	conflictId: string,
-	outcomes: readonly MatrixOutcome[],
-): Matrix {
-	const template = matrix.rows.find((row) => row.id === sourceId)
-	if (template === undefined) throw new Error(`Matrix row '${sourceId}' does not exist`)
-	return {
-		...matrix,
-		rows: [...matrix.rows, { ...template, id: conflictId, outcomes }],
-	}
-}
-
-/**
- * Computes the Cartesian product of named scalar axis domains as {@link MatrixSubject} records.
- *
- * @param domains - Mapping from condition field names to their candidate scalar values
- * @returns Every combination across all declared fields
- */
-export function buildMatrixSubjects(
-	domains: Readonly<Record<string, readonly MatrixValue[]>>,
-): readonly MatrixSubject[] {
-	return Object.entries(domains).reduce<readonly MatrixSubject[]>(
-		(subjects, [field, values]) =>
-			subjects.flatMap((subject) => values.map((value) => ({ ...subject, [field]: value }))),
-		[{}],
-	)
 }
 
 /** Names the lifecycle states covered by `tests/fixtures/matrices/database.md`. */

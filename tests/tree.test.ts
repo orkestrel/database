@@ -1,5 +1,8 @@
 import {
+	appendMatrixConflict,
+	dropMatrixRow,
 	filterMatrixDistinct,
+	replaceMatrixOutcome,
 	scanMatrix,
 	scanMatrixCases,
 	scanMatrixIdle,
@@ -9,7 +12,6 @@ import {
 } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
 import {
-	appendMatrixConflict,
 	collectCursorMatrixCases,
 	collectDatabaseMatrixCases,
 	CURSOR_EVENTS,
@@ -24,12 +26,10 @@ import {
 	DATABASE_MATRIX_OPTIONS,
 	DATABASE_SPOKEN,
 	DATABASE_STATES,
-	dropMatrixRow,
 	executeCursorLifecycleScenarios,
 	executeDatabaseLifecycleScenarios,
 	loadCursorMatrix,
 	loadDatabaseMatrix,
-	replaceMatrixOutcomes,
 	runCursorMatrixSubject,
 	runDatabaseMatrixSubject,
 } from './setupServer.js'
@@ -108,17 +108,16 @@ describe('decision matrices — planted negative controls', () => {
 			scanMatrixTransitions(dropMatrixRow(matrix, 'database-1'), DATABASE_MATRIX_OPTIONS).length,
 		).toBeGreaterThan(0)
 
-		const conflicted = appendMatrixConflict(matrix, 'database-1', 'database-99', [
-			{ key: 'to', value: 'failed' },
-			{ key: 'error', value: 'migration' },
-		])
+		const conflicted = replaceMatrixOutcome(
+			appendMatrixConflict(matrix, 'database-1', 'to', 'failed', 'database-99'),
+			'database-99',
+			'error',
+			'migration',
+		)
 		expect(scanMatrixTransitions(conflicted, DATABASE_MATRIX_OPTIONS).length).toBeGreaterThan(0)
 
 		const sample = await runDatabaseMatrixSubject('idle', 'open', 'memory', 'ok')
-		const falsified = replaceMatrixOutcomes(matrix, 'database-1', [
-			{ key: 'to', value: 'closed' },
-			{ key: 'error', value: 'ok' },
-		])
+		const falsified = replaceMatrixOutcome(matrix, 'database-1', 'to', 'closed')
 		expect(scanMatrixCases(falsified, [sample], 'ruled').length).toBeGreaterThan(0)
 	})
 

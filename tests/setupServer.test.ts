@@ -4,23 +4,15 @@ import { createMemoryDriver, CONFORMANCE_ROWS } from '@src/core'
 import { describe, expect, it } from 'vitest'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import {
-	captureError,
-	createTeardown,
-	parseMatrix,
-	requireValue,
-	traceMatrix,
-} from '@orkestrel/test'
+import { captureError, createTeardown, requireValue } from '@orkestrel/test'
 import { createSQLiteDatabase } from '@orkestrel/sqlite'
 import { buildCondition, tableSchemas } from './setup.js'
 import {
-	appendMatrixConflict,
 	attributeGuideFences,
 	BROKEN_FENCE,
 	buildBenchRow,
 	buildDriverRow,
 	buildDriverRows,
-	buildMatrixSubjects,
 	checkCompilerDiagnostics,
 	checkEntryDiagnostics,
 	checkGuideFences,
@@ -45,10 +37,10 @@ import {
 	databasePath,
 	deriveEntrySurfaces,
 	driverSchema,
-	dropMatrixRow,
 	executeCursorLifecycleScenarios,
 	executeDatabaseLifecycleScenarios,
 	explainRead,
+	FallbackSQLiteDriver,
 	FIRST_FENCE,
 	FOREIGN_KEY_SCHEMA,
 	formatCompilerDiagnostics,
@@ -66,6 +58,7 @@ import {
 	memoryDatabase,
 	nestedReads,
 	pagingRows,
+	PartialFallbackSQLiteDriver,
 	pinnedRead,
 	plantTripwire,
 	readChangeCounter,
@@ -81,7 +74,6 @@ import {
 	readScratchParent,
 	readStatistics,
 	rejectPhysicalOpen,
-	replaceMatrixOutcomes,
 	replaceTransactionFailure,
 	resolveExportKeywords,
 	resolveModuleFile,
@@ -1251,58 +1243,35 @@ describe('paging, explain, matrix, fallback, lock, nested, and bench fixtures', 
 	})
 })
 
-describe('runNodeProbe and local matrix mutation helpers', () => {
-	it('executes a Node probe script and mutates matrix structures without modifying source', () => {
+describe('runNodeProbe', () => {
+	it('executes a Node probe script without modifying source', async () => {
 		const dir = mkdtempSync(join(tmpdir(), 'database-probe-'))
 		try {
 			expect(runNodeProbe(dir, 'probe.mjs', 'console.log("ok")').trim()).toBe('ok')
 		} finally {
 			rmSync(dir, { recursive: true, force: true })
 		}
-
-		const sample = parseMatrix(
-			'demo',
-			[
-				'# Demo',
-				'',
-				'Does demo decide?',
-				'',
-				'## Reading',
-				'',
-				'Read `phase` and `event`.',
-				'',
-				'## Axes',
-				'',
-				'| column | part | from |',
-				'| --- | --- | --- |',
-				'| phase | condition | demo phases |',
-				'| event | condition | demo events |',
-				'| next | outcome | next state |',
-				'',
-				'## Rules',
-				'',
-				'| id | phase | event | next | why | state | today |',
-				'| --- | --- | --- | --- | --- | --- | --- |',
-				'| demo-1 | a | go | b | advances | holds | |',
-				'| demo-2 | b | stop | a | resets | holds | |',
-			].join('\n'),
-		)
-		expect(dropMatrixRow(sample, 'demo-1').rows.map((row) => row.id)).toEqual(['demo-2'])
-		expect(
-			replaceMatrixOutcomes(sample, 'demo-1', [{ key: 'next', value: 'c' }]).rows[0]?.outcomes,
-		).toEqual([{ key: 'next', value: 'c' }])
-		const conflicted = appendMatrixConflict(sample, 'demo-1', 'demo-3', [
-			{ key: 'next', value: 'z' },
-		])
-		expect(
-			traceMatrix(conflicted, { phase: 'a', event: 'go' }, 'ruled').conflicts.length,
-		).toBeGreaterThan(0)
-		expect(buildMatrixSubjects({ state: ['a', 'b'], event: ['go'] })).toEqual([
-			{ state: 'a', event: 'go' },
-			{ state: 'b', event: 'go' },
-		])
 		expect(CONFORMANCE_ROWS.length).toBeGreaterThan(0)
 		expect(tableSchemas('users')).toHaveLength(1)
+
+		const fullTemp = tempDatabasePath()
+		const partialTemp = tempDatabasePath()
+		const fallback = new FallbackSQLiteDriver({ path: fullTemp.path })
+		const partial = new PartialFallbackSQLiteDriver({ path: partialTemp.path })
+		try {
+			const schema = tableSchemas('users')
+			await fallback.open(schema)
+			await partial.open(schema)
+			await fallback.write('users', 'u1', { id: 'u1' })
+			await partial.write('users', 'u1', { id: 'u1' })
+			expect(await fallback.records('users', {})).toEqual([{ id: 'u1' }])
+			expect(await partial.records('users', {})).toEqual([{ id: 'u1' }])
+		} finally {
+			await fallback.close()
+			await partial.close()
+			fullTemp.cleanup()
+			partialTemp.cleanup()
+		}
 	})
 })
 

@@ -52,23 +52,32 @@ import {
 	CURSOR_COLUMNS,
 	CURSOR_ROWS,
 	DatabaseCounter,
+	DatabaseFixture,
+	DatabaseSwitch,
 	DOOR_ROWS,
 	emptyRows,
 	emptyValue,
 	failing,
 	FormStorage,
 	ILL_FORMED_RESULT,
+	InsertionPage,
 	INTEGRATION_TABLES,
+	InterceptedStorage,
 	interceptStorage,
 	isDatabaseModule,
 	IteratorSource,
+	PartialBatchFixture,
 	readIllFormedText,
 	readPlannedSplit,
 	ready,
+	ReconciliationFixture,
 	RECORDING_AGGREGATE,
 	RECORDING_ROW,
+	RecordingDriverFixture,
 	RecordingIterator,
 	recordUsersTable,
+	ReferenceDriverFixture,
+	ReopenDriverFixture,
 	runPlannedTransaction,
 	ScanGate,
 	schema,
@@ -758,6 +767,60 @@ describe('table, schema, recording, broken-driver, and bench helpers', () => {
 		expect(buildSeededPage(42)).toEqual(buildSeededPage(42))
 		expect(await collectHead(streamThenFail([{ id: 'h1' }, { id: 'h2' }], 'stop'), 1)).toEqual([
 			{ id: 'h1' },
+		])
+	})
+
+	it('instantiates and exercises setup fixture classes directly', async () => {
+		const memory = createMemoryDriver()
+		await memory.open(tableSchemas('users'))
+		const intercepted = new InterceptedStorage(memory, {
+			read: async () => [{ id: 'intercepted' }],
+		})
+		expect(await intercepted.read('users', 'k1')).toEqual({ id: 'intercepted' })
+
+		const reconciliation = new ReconciliationFixture({ metadata: true, stamp: true, migrate: true })
+		await reconciliation.driver.open(tableSchemas('users'))
+		expect(reconciliation.metadataCalls).toEqual([])
+
+		const recording = new RecordingDriverFixture(true)
+		await recording.driver.open(tableSchemas('users'))
+		expect(await recording.driver.aggregate?.('users', 'count', 'age', {})).toBeUndefined()
+
+		const toggle = new DatabaseSwitch()
+		expect(toggle.active).toBe(false)
+		toggle.enable()
+		expect(toggle.active).toBe(true)
+		toggle.disable()
+		expect(toggle.active).toBe(false)
+
+		const holder = new DatabaseFixture<string>()
+		expect(holder.current).toBeUndefined()
+		holder.hold('bound')
+		expect(holder.value).toBe('bound')
+		holder.clear()
+		expect(() => holder.value).toThrow('The database fixture is not bound')
+
+		const reopen = new ReopenDriverFixture()
+		await reopen.driver.open(tableSchemas('users'))
+		expect(reopen.opens).toBe(1)
+
+		const refDriver = new ReferenceDriverFixture(true)
+		await refDriver.driver.open(tableSchemas('users'))
+		await refDriver.driver.write('users', 'a', { id: 'a' })
+		await refDriver.driver.write('users', 'b', { id: 'b' })
+		expect(await refDriver.driver.keys('users')).toEqual(['b', 'a'])
+
+		const partialBatch = new PartialBatchFixture()
+		await partialBatch.driver.open(tableSchemas('users'))
+		await partialBatch.driver.insert('users', ['k1', 'k2'], [{ id: 'k1' }, { id: 'k2' }])
+		expect(await partialBatch.driver.keys('users')).toEqual(['k1', 'k2'])
+
+		const page = new InsertionPage('rank')
+		page.add({ id: 'low', rank: 1 })
+		page.add({ id: 'high', rank: 5 })
+		expect(page.rows).toEqual([
+			{ id: 'high', rank: 5 },
+			{ id: 'low', rank: 1 },
 		])
 	})
 })
