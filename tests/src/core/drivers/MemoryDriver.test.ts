@@ -8,7 +8,7 @@ import {
 	StorageJournal,
 } from '@src/core'
 import { isRecord } from '@orkestrel/contract'
-import { collect } from '@orkestrel/test'
+import { collect, requireValue } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
 import {
 	createRecordedUsers,
@@ -94,7 +94,7 @@ describe('MemoryDriver', () => {
 		expect(await driver.keys('t')).toEqual(['a'])
 	})
 
-	it('atomically accepts one of two simultaneous same-key inserts', async () => {
+	it('accepts one of two simultaneous same-key inserts atomically', async () => {
 		const driver = createMemoryDriver()
 		await driver.open(tableSchemas('t'))
 		const outcomes = await Promise.allSettled([
@@ -151,9 +151,9 @@ describe('MemoryDriver', () => {
 		const input = { id: 'a', n: 1 }
 		await driver.write('t', 'a', input)
 		input.n = 999 // mutate the caller's object after writing
-		const read = await driver.read('t', 'a')
-		expect(read?.n).toBe(1)
-		if (read) read.n = 42 // mutate the returned copy
+		const read = requireValue(await driver.read('t', 'a'))
+		expect(read.n).toBe(1)
+		read.n = 42 // mutate the returned copy
 		expect((await driver.read('t', 'a'))?.n).toBe(1)
 	})
 
@@ -166,13 +166,13 @@ describe('MemoryDriver', () => {
 		// copy would still share the nested `meta` object by reference.
 		input.meta.tags.push('mutated')
 		input.meta.deep.flag = false
-		const read = await driver.read('t', 'a')
+		const read = requireValue(await driver.read('t', 'a'))
 		expect(read).toEqual({ id: 'a', meta: { tags: ['x'], deep: { flag: true } } })
 		// Mutate a nested field of the READ result — a shallow copy-out would
 		// still share the nested object with stored state.
-		if (read !== undefined && isRecord(read.meta) && Array.isArray(read.meta.tags)) {
-			read.meta.tags.push('mutated-after-read')
-		}
+		const meta = requireValue(isRecord(read.meta) ? read.meta : undefined)
+		const tags = requireValue(Array.isArray(meta.tags) ? meta.tags : undefined)
+		tags.push('mutated-after-read')
 		const reread = await driver.read('t', 'a')
 		expect(reread).toEqual({ id: 'a', meta: { tags: ['x'], deep: { flag: true } } })
 	})
@@ -596,8 +596,9 @@ describe('MemoryDriver — key order across key-set changes', () => {
 })
 
 describe('MemoryDriver — empty lists', () => {
-	for (const { member, run, expected } of EMPTY_STORAGE_CASES) {
-		it(`answers an empty ${member} list and touches no row`, async () => {
+	it.for(EMPTY_STORAGE_CASES)(
+		'answers an empty $member list and touches no row',
+		async ({ run, expected }) => {
 			const { recorder, db } = createRecordedUsers(createMemoryDriver())
 			try {
 				await db.open()
@@ -607,9 +608,12 @@ describe('MemoryDriver — empty lists', () => {
 			} finally {
 				await db.close()
 			}
-		})
+		},
+	)
 
-		it(`answers an empty ${member} list through the journal and restores nothing`, async () => {
+	it.for(EMPTY_STORAGE_CASES)(
+		'answers an empty $member list through the journal and restores nothing',
+		async ({ run, expected }) => {
 			const { recorder, db } = createRecordedUsers(createMemoryDriver())
 			try {
 				await db.open()
@@ -624,11 +628,12 @@ describe('MemoryDriver — empty lists', () => {
 			} finally {
 				await db.close()
 			}
-		})
-	}
+		},
+	)
 
-	for (const { member, run, expected } of EMPTY_TABLE_CASES) {
-		it(`answers Table ${member} of an empty list and touches no row`, async () => {
+	it.for(EMPTY_TABLE_CASES)(
+		'answers `Table.$member` of an empty list and touches no row',
+		async ({ run, expected }) => {
 			const { recorder, db, users } = createRecordedUsers(createMemoryDriver())
 			try {
 				await db.open()
@@ -638,6 +643,6 @@ describe('MemoryDriver — empty lists', () => {
 			} finally {
 				await db.close()
 			}
-		})
-	}
+		},
+	)
 })

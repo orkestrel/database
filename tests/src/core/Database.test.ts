@@ -98,7 +98,7 @@ describe('Database lifecycle', () => {
 		expect(await db.table('users').get('u1')).toEqual({ id: 'u1', name: 'Ada' })
 	})
 
-	it('does not republish open when reconciliation retries after physical open succeeded', async () => {
+	it('skips republishing open when reconciliation retries after physical open succeeded', async () => {
 		const fixture = new ReopenDriverFixture()
 		const driver = fixture.driver
 		const db = createDatabase({
@@ -828,7 +828,7 @@ describe('Database — emitter (push observation surface)', () => {
 		expect(commit.calls).toEqual([[]])
 	})
 
-	it('EMIT SAFETY: a throwing commit listener cannot corrupt the committed state, and routes to the error handler', async () => {
+	it('isolates a throwing commit listener without corrupting committed state and routes it to the error handler', async () => {
 		const errors = createRecorder<readonly [error: unknown, event: string]>()
 		const { db, users } = userDatabase(errors.handler)
 		// A buggy `commit` observer that throws on the audited transaction path. It must NOT
@@ -854,7 +854,7 @@ describe('Database — emitter (push observation surface)', () => {
 		expect(await users.count()).toBe(3)
 	})
 
-	it('EMIT SAFETY: a throwing rollback listener cannot suppress the propagated txn error', async () => {
+	it('isolates a throwing rollback listener without suppressing the propagated transaction error', async () => {
 		const errors = createRecorder<readonly [error: unknown, event: string]>()
 		const { db, users } = userDatabase(errors.handler)
 		await users.set({ id: 'u1', name: 'Ada', age: 36 })
@@ -874,7 +874,7 @@ describe('Database — emitter (push observation surface)', () => {
 		expect(errors.calls).toEqual([[expect.any(Error), 'rollback']])
 	})
 
-	it('EMIT SAFETY: a throwing error handler neither escapes nor recurses', async () => {
+	it('isolates a throwing error handler without escaping or recursing', async () => {
 		const errors = createRecorder<readonly [error: unknown, event: string]>()
 		const { db, users } = userDatabase((error, event) => {
 			errors.handler(error, event)
@@ -1074,7 +1074,7 @@ describe('migrate()', () => {
 // § Stateful emitters — emit after the transition).
 
 describe('version reconciliation (open())', () => {
-	it('fresh memory driver: stamps { version, declared schema }, no migrate event', async () => {
+	it('stamps { version, declared schema } on a fresh memory driver without a migrate event', async () => {
 		const driver = createMemoryDriver()
 		const db = createDatabase({
 			driver,
@@ -1089,7 +1089,7 @@ describe('version reconciliation (open())', () => {
 		expect(metadata?.schema.map((table) => table.name)).toEqual(['users'])
 	})
 
-	it('reopening at a higher version applies a column.remove plan, strips rows, and re-stamps', async () => {
+	it('applies a column.remove plan, strips rows, and re-stamps when reopening at a higher version', async () => {
 		const driver = createMemoryDriver()
 		const legacySchema: readonly TableSchema[] = [
 			{
@@ -1123,7 +1123,7 @@ describe('version reconciliation (open())', () => {
 		expect(metadata?.version).toBe(2)
 	})
 
-	it('stored version newer than declared: open() rejects MIGRATION', async () => {
+	it('rejects MIGRATION on open() when the stored version is newer than declared', async () => {
 		const driver = createMemoryDriver()
 		await driver.open([])
 		await driver.stamp?.({ version: 5, schema: [] })
@@ -1135,7 +1135,7 @@ describe('version reconciliation (open())', () => {
 		await expect(db.open()).rejects.toMatchObject({ code: 'MIGRATION' })
 	})
 
-	it('stored schema drift at the declared version rejects MIGRATION', async () => {
+	it('rejects MIGRATION on open() when the stored schema drifts at the declared version', async () => {
 		const driver = createMemoryDriver()
 		const stored: readonly TableSchema[] = [
 			{
@@ -1155,7 +1155,7 @@ describe('version reconciliation (open())', () => {
 		await expect(db.open()).rejects.toMatchObject({ code: 'MIGRATION' })
 	})
 
-	it('same-version reconciliation accepts table, column, and index-list reordering', async () => {
+	it('accepts table, column, and index-list reordering during same-version reconciliation', async () => {
 		const driver = createMemoryDriver()
 		const stored: readonly TableSchema[] = [
 			{
@@ -1178,7 +1178,7 @@ describe('version reconciliation (open())', () => {
 		await expect(db.open()).resolves.toBeUndefined()
 	})
 
-	it('stored version older, non-empty plan, driver lacks migrate: open() rejects MIGRATION', async () => {
+	it('rejects MIGRATION on open() when the stored version is older, the plan is non-empty, and the driver lacks migrate', async () => {
 		const legacySchema: readonly TableSchema[] = [
 			{
 				name: 'users',
@@ -1201,7 +1201,7 @@ describe('version reconciliation (open())', () => {
 		await expect(db.open()).rejects.toMatchObject({ code: 'MIGRATION' })
 	})
 
-	it('version unset: reconciliation is skipped — metadata/stamp never called', async () => {
+	it('skips reconciliation and metadata/stamp hooks when version is unset', async () => {
 		const { driver, metadataCalls, stampCalls } = createReconciliationDriver({
 			metadata: true,
 			stamp: true,
@@ -1215,7 +1215,7 @@ describe('version reconciliation (open())', () => {
 		expect(stampCalls).toEqual([])
 	})
 
-	it('version set with only metadata: skips every reconciliation hook, migration, and event', async () => {
+	it('skips every reconciliation hook, migration, and event when version is set with only metadata', async () => {
 		const { driver, metadataCalls, stampCalls, migrateCalls } = createReconciliationDriver({
 			metadata: true,
 			stamp: false,
@@ -1235,7 +1235,7 @@ describe('version reconciliation (open())', () => {
 		expect(events.migrate.count).toBe(0)
 	})
 
-	it('version set with only stamp: skips every reconciliation hook, migration, and event', async () => {
+	it('skips every reconciliation hook, migration, and event when version is set with only stamp', async () => {
 		const { driver, metadataCalls, stampCalls, migrateCalls } = createReconciliationDriver({
 			metadata: false,
 			stamp: true,
@@ -1254,7 +1254,7 @@ describe('version reconciliation (open())', () => {
 		expect(events.migrate.count).toBe(0)
 	})
 
-	it('version set, driver without metadata/stamp: open() succeeds silently', async () => {
+	it('succeeds silently on open() when version is set and the driver lacks metadata and stamp', async () => {
 		const memory = createMemoryDriver()
 		const driver = createMemoryAdapter(memory)
 		const db = createDatabase({

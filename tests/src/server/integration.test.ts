@@ -40,54 +40,48 @@ describe('cross-backend parity — MemoryDriver vs SQLiteDriver', () => {
 		sqlite.clear()
 	})
 
-	for (const testCase of ROW_CASES) {
-		it(`rows match the reference engine — ${testCase.name}`, async () => {
-			const expected = await testCase.execute(memory.value.table('users'))
-			const actual = await testCase.execute(sqlite.value.table('users'))
-			const shown = testCase.ordered === true ? actual : sortById(actual)
-			const engine = testCase.ordered === true ? expected : sortById(expected)
-			const ids = engine.map((row) => row.id)
-			expect(testCase.binary === undefined ? shown : shown.map((row) => row.id)).toEqual(
-				testCase.binary ?? engine,
-			)
-			expect(testCase.binary !== undefined && equalsValue(ids, testCase.binary)).toBe(false)
-		})
-	}
+	it.for(ROW_CASES)('matches reference rows — $name', async (testCase) => {
+		const expected = await testCase.execute(memory.value.table('users'))
+		const actual = await testCase.execute(sqlite.value.table('users'))
+		const shown = testCase.ordered === true ? actual : sortById(actual)
+		const engine = testCase.ordered === true ? expected : sortById(expected)
+		const ids = engine.map((row) => row.id)
+		expect(testCase.binary === undefined ? shown : shown.map((row) => row.id)).toEqual(
+			testCase.binary ?? engine,
+		)
+		expect(testCase.binary !== undefined && equalsValue(ids, testCase.binary)).toBe(false)
+	})
 
 	// The door refuses a wrong-class read before either engine answers it, with one refusal on both.
-	for (const testCase of REFUSED_PARITY_READS) {
-		it(`refuses on both engines — ${testCase.name}`, async () => {
-			const refusal = {
-				code: 'VALIDATION',
-				context: {
-					table: 'users',
-					column: testCase.column,
-					operator: testCase.operator,
-					faults: [testCase.fault],
-				},
-			}
-			for (const users of [memory.value.table('users'), sqlite.value.table('users')]) {
-				await expect(users.records({ conditions: [testCase.condition] })).rejects.toMatchObject(
-					refusal,
-				)
-				await expect(users.query().condition(testCase.condition).count()).rejects.toMatchObject(
-					refusal,
-				)
-			}
-		})
-	}
+	it.for(REFUSED_PARITY_READS)('refuses on both engines — $name', async (testCase) => {
+		const refusal = {
+			code: 'VALIDATION',
+			context: {
+				table: 'users',
+				column: testCase.column,
+				operator: testCase.operator,
+				faults: [testCase.fault],
+			},
+		}
+		for (const users of [memory.value.table('users'), sqlite.value.table('users')]) {
+			await expect(users.records({ conditions: [testCase.condition] })).rejects.toMatchObject(
+				refusal,
+			)
+			await expect(users.query().condition(testCase.condition).count()).rejects.toMatchObject(
+				refusal,
+			)
+		}
+	})
 
-	for (const testCase of SCALAR_CASES) {
-		it(`scalar matches the reference engine — ${testCase.name}`, async () => {
-			const expected = await testCase.execute(memory.value.table('users'))
-			const actual = await testCase.execute(sqlite.value.table('users'))
-			expect(actual).toBe(testCase.binary ?? expected)
-			expect(testCase.binary !== undefined && expected === testCase.binary).toBe(false)
-		})
-	}
+	it.for(SCALAR_CASES)('matches reference scalar — $name', async (testCase) => {
+		const expected = await testCase.execute(memory.value.table('users'))
+		const actual = await testCase.execute(sqlite.value.table('users'))
+		expect(actual).toBe(testCase.binary ?? expected)
+		expect(testCase.binary !== undefined && expected === testCase.binary).toBe(false)
+	})
 
 	// stream() over the indexed optional `rank` column, order-insensitive.
-	it('stream matches the reference engine — rank below (with absent rows)', async () => {
+	it('streams matching rows like the reference engine — rank below (with absent rows)', async () => {
 		expect(await collectRankStreamIds(sqlite.value.table('users'))).toEqual(
 			await collectRankStreamIds(memory.value.table('users')),
 		)

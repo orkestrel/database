@@ -2,6 +2,7 @@ import type { Row } from '@src/core'
 import { isString } from '@orkestrel/contract'
 import type { CursorUsers as Users, UserCursor } from '../../setup.js'
 import { createMemoryDriver } from '@src/core'
+import { requireValue } from '@orkestrel/test'
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { Cursor } from '../../../src/core/Cursor.js'
 import {
@@ -29,7 +30,7 @@ describe('Cursor — position', () => {
 		const cursor = await users.value.cursor()
 		const seen: string[] = []
 		while (!cursor.done) {
-			if (cursor.value) seen.push(cursor.value.id)
+			seen.push(requireValue(cursor.value).id)
 			await cursor.next()
 		}
 		expect(seen).toEqual(['u1', 'u2', 'u3'])
@@ -84,8 +85,8 @@ describe('Cursor — mutation', () => {
 		const visited = new DatabaseCounter()
 		while (!cursor.done) {
 			visited.next()
-			if (cursor.value && cursor.value.age < 18) await cursor.remove()
-			else await cursor.update({ role: 'member' })
+			const current = requireValue(cursor.value)
+			await (current.age < 18 ? cursor.remove() : cursor.update({ role: 'member' }))
 			await cursor.next()
 		}
 		expect(visited.count).toBe(3)

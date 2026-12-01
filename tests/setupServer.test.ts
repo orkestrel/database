@@ -1,53 +1,103 @@
 import { basename, dirname, join, posix } from 'node:path'
 import { createJSONDriver, createSQLiteDriver } from '@src/server'
-import { createMemoryDriver } from '@src/core'
+import { createMemoryDriver, CONFORMANCE_ROWS } from '@src/core'
 import { describe, expect, it } from 'vitest'
-import { existsSync, readFileSync } from 'node:fs'
-import { captureError, requireValue } from '@orkestrel/test'
-import { createSQLiteDatabase } from '@orkestrel/sqlite'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import {
-	isMatrixAdmitted,
-	matrixCondition,
-	WORKSPACE_ROOT,
-	GUIDE,
-	FIRST_FENCE,
-	SECOND_FENCE,
-	BROKEN_FENCE,
-	TRANSACTION_SCHEMA,
-	readEntryModule,
-	readNamedExports,
-	readDiagnostics,
-	readScratchParent,
-	readScratchNames,
+	captureError,
+	createTeardown,
+	parseMatrix,
+	requireValue,
+	traceMatrix,
+} from '@orkestrel/test'
+import { createSQLiteDatabase } from '@orkestrel/sqlite'
+import { buildCondition, tableSchemas } from './setup.js'
+import {
+	appendMatrixConflict,
 	attributeGuideFences,
+	BROKEN_FENCE,
+	buildBenchRow,
+	buildDriverRow,
+	buildDriverRows,
+	buildMatrixSubjects,
 	checkCompilerDiagnostics,
 	checkEntryDiagnostics,
 	checkGuideFences,
 	classifyEntryDeclaration,
+	collectCursorMatrixCases,
+	collectDatabaseMatrixCases,
+	collectEngineRows,
+	collectExpectedIds,
+	collectSQLiteIds,
+	collectSQLiteRecords,
+	compile,
+	computeSQLiteAggregate,
+	corruptIndexPage,
+	createBenchDatabase,
+	createExplainDatabase,
+	createFallbackPagingDatabase,
 	createForeignKeyFixture,
+	createMatrixTables,
+	createNestedTables,
+	createPagingDatabase,
+	cycleBenchKeys,
+	databasePath,
 	deriveEntrySurfaces,
 	driverSchema,
+	dropMatrixRow,
+	executeCursorLifecycleScenarios,
+	executeDatabaseLifecycleScenarios,
+	explainRead,
+	FIRST_FENCE,
 	FOREIGN_KEY_SCHEMA,
 	formatCompilerDiagnostics,
 	formatGuideFenceDiagnostic,
+	GUIDE,
+	holdWriteLock,
+	isMatrixAdmitted,
 	isTypeOnlyExport,
+	loadCursorMatrix,
+	loadDatabaseMatrix,
 	locateGuideFences,
+	matrixCondition,
+	matrixReads,
+	matrixSchema,
+	memoryDatabase,
+	nestedReads,
+	pagingRows,
+	pinnedRead,
+	plantTripwire,
+	readChangeCounter,
 	readDeclaredNames,
+	readDiagnostics,
+	readEntryModule,
 	readExportName,
 	readModuleStatements,
+	readNamedExports,
 	readProjectAliases,
 	readProjectDiagnostics,
-	replaceTransactionFailure,
-	plantTripwire,
-	corruptIndexPage,
+	readScratchNames,
+	readScratchParent,
 	readStatistics,
-	buildDriverRow,
+	rejectPhysicalOpen,
+	replaceMatrixOutcomes,
+	replaceTransactionFailure,
 	resolveExportKeywords,
 	resolveModuleFile,
+	runCursorMatrixSubject,
+	runDatabaseMatrixSubject,
+	runNodeProbe,
 	scanModuleSource,
+	SECOND_FENCE,
 	shapeEntrySymbols,
+	sortById,
+	SQLITE_SCHEMA,
+	sqliteDatabase,
 	tempDatabasePath,
 	tempTypeScriptProject,
+	TRANSACTION_SCHEMA,
+	WORKSPACE_ROOT,
 } from './setupServer.js'
 
 // The server test setup module's proof (`tests/setupServer.ts`). Its subject is the Node-only
@@ -1015,5 +1065,269 @@ describe('isMatrixAdmitted', () => {
 			[true, true, false, true],
 			[true, true, true, true],
 		])
+	})
+})
+
+describe('readChangeCounter, databasePath, and rejectPhysicalOpen', () => {
+	it('reads the SQLite file change counter, binds temp path teardown, and captures open refusal', async () => {
+		const teardown = createTeardown()
+		const path = databasePath(teardown)
+		const database = createSQLiteDatabase({ path })
+		try {
+			database.connect()
+			database.execute('PRAGMA journal_mode = DELETE')
+			database.execute('CREATE TABLE "t" ("id" TEXT PRIMARY KEY)')
+			database.close()
+			const before = readChangeCounter(path)
+			database.connect()
+			database.execute('INSERT INTO "t" VALUES (\'a\')')
+			database.close()
+			expect(readChangeCounter(path)).toBe(before + 1)
+		} finally {
+			teardown.destroy()
+		}
+		expect(existsSync(path)).toBe(false)
+
+		const [opened, after] = await rejectPhysicalOpen(['CREATE TABLE "users" ("wrong" TEXT)'])
+		expect(opened).toBeInstanceOf(Error)
+		expect(after).toBeInstanceOf(Error)
+	})
+})
+
+describe('SQLite query and aggregate collection helpers', () => {
+	it('collects matching ids and aggregates across MemoryDriver and SQLiteDriver', async () => {
+		const sqlite = createSQLiteDriver({ path: ':memory:' })
+		const memory = createMemoryDriver()
+		try {
+			await sqlite.open(SQLITE_SCHEMA)
+			await memory.open(SQLITE_SCHEMA)
+			const rows = [
+				{ id: 'u1', name: 'Ada', age: 30, active: true },
+				{ id: 'u2', name: 'Bo', age: 50, active: false },
+			]
+			for (const row of rows) {
+				await sqlite.write('users', row.id, row)
+				await memory.write('users', row.id, row)
+			}
+			const input = { conditions: [buildCondition('active', 'equals', [true])] }
+			expect(await computeSQLiteAggregate(sqlite, 'sum', 'age', {})).toBe(80)
+			expect(await collectEngineRows(memory, input)).toEqual([rows[0]])
+			expect(await collectSQLiteIds(sqlite, input)).toEqual(['u1'])
+			expect(await collectExpectedIds(memory, input)).toEqual(['u1'])
+			expect(await collectSQLiteRecords(sqlite, 'users', input)).toEqual([rows[0]])
+			expect(compile(input).sql).toContain('WHERE')
+		} finally {
+			await sqlite.close()
+			await memory.close()
+		}
+	})
+})
+
+describe('memoryDatabase, sqliteDatabase, and sortById', () => {
+	it('opens matching schemas across backends and sorts user rows by id', async () => {
+		const memory = memoryDatabase()
+		const sqlite = sqliteDatabase()
+		try {
+			const seeded = [
+				{
+					id: 'u2',
+					name: 'Bo',
+					age: 20,
+					score: 1,
+					active: false,
+					meta: { tags: [], info: { level: 1, ok: false } },
+				},
+				{
+					id: 'u1',
+					name: 'Ada',
+					age: 30,
+					score: 2,
+					active: true,
+					meta: { tags: [], info: { level: 2, ok: true } },
+				},
+			]
+			await memory.table('users').set(seeded)
+			await sqlite.table('users').set(seeded)
+			expect(sortById(await memory.table('users').records()).map((row) => row.id)).toEqual([
+				'u1',
+				'u2',
+			])
+			expect(sortById(await sqlite.table('users').records())).toEqual(
+				sortById(await memory.table('users').records()),
+			)
+		} finally {
+			await memory.close()
+			await sqlite.close()
+		}
+	})
+})
+
+describe('paging, explain, matrix, fallback, lock, nested, and bench fixtures', () => {
+	it('builds paging rows and creates paging, fallback, and explain databases', async () => {
+		expect(pagingRows()).toHaveLength(2000)
+		expect(pinnedRead(4, true).order).toHaveLength(1)
+		const { database } = createPagingDatabase()
+		const fallback = createFallbackPagingDatabase(':memory:')
+		const partialFallback = createFallbackPagingDatabase(':memory:', true)
+		const explained = createExplainDatabase(true)
+		try {
+			await database.open()
+			await fallback.open()
+			await partialFallback.open()
+			expect(await database.table('lines').keys()).toEqual([])
+			expect(await fallback.table('lines').keys()).toEqual([])
+			expect(await partialFallback.table('lines').keys()).toEqual([])
+			expect(explainRead(explained, pinnedRead(4, false))).toContain('SEARCH lines')
+		} finally {
+			explained.close()
+			await partialFallback.close()
+			await fallback.close()
+			await database.close()
+		}
+	})
+
+	it('builds matrix tables, reads, schemas, nested fixtures, and driver rows', async () => {
+		expect(matrixReads('integer').length).toBeGreaterThan(10)
+		expect(matrixSchema('text', true, false).columns[1]).toMatchObject({
+			name: 'value',
+			storage: 'text',
+			optional: true,
+			nullable: false,
+		})
+		const { sqlite, memory } = await createMatrixTables('integer', true, true)
+		const nested = await createNestedTables()
+		try {
+			expect(await sqlite.table('cells').records()).toEqual(await memory.table('cells').records())
+			expect(nestedReads('equals', 'string')).toHaveLength(18)
+			expect((await nested.sqlite.table('docs').records()).length).toBe(
+				(await nested.memory.table('docs').records()).length,
+			)
+			const [keys, rows] = buildDriverRows(3)
+			expect(keys).toEqual(['u000000', 'u000001', 'u000002'])
+			expect(rows).toHaveLength(3)
+		} finally {
+			await sqlite.close()
+			await memory.close()
+			await nested.sqlite.close()
+			await nested.memory.close()
+		}
+	})
+
+	it('holds a real write lock from a worker thread and builds bench databases', async () => {
+		const lockTemp = tempDatabasePath()
+		const benchTemp = tempDatabasePath()
+		const setupDb = createSQLiteDatabase({ path: lockTemp.path })
+		try {
+			setupDb.connect()
+			setupDb.execute('CREATE TABLE "items" ("id" TEXT PRIMARY KEY)')
+			setupDb.close()
+			const { worker, committed } = await holdWriteLock(
+				lockTemp.path,
+				'INSERT INTO "items" VALUES (?)',
+				['locked-1'],
+				10,
+			)
+			try {
+				await committed
+			} finally {
+				await worker.terminate()
+			}
+			expect(buildBenchRow(0, 'narrow').body).toBe('x')
+			expect(buildBenchRow(0, 'mixed').body).toHaveLength(2000)
+			const benchKeys = cycleBenchKeys(7)
+			expect([benchKeys.next().value, benchKeys.next().value]).toEqual(['k0000000', 'k0000007'])
+			const { database, wrapper } = await createBenchDatabase(benchTemp.path, 'narrow')
+			try {
+				expect(wrapper.prepare('SELECT count(*) AS "c" FROM "items"').get()).toEqual({ c: 80646 })
+			} finally {
+				wrapper.close()
+				await database.close()
+			}
+		} finally {
+			setupDb.close()
+			lockTemp.cleanup()
+			benchTemp.cleanup()
+		}
+	})
+})
+
+describe('runNodeProbe and local matrix mutation helpers', () => {
+	it('executes a Node probe script and mutates matrix structures without modifying source', () => {
+		const dir = mkdtempSync(join(tmpdir(), 'database-probe-'))
+		try {
+			expect(runNodeProbe(dir, 'probe.mjs', 'console.log("ok")').trim()).toBe('ok')
+		} finally {
+			rmSync(dir, { recursive: true, force: true })
+		}
+
+		const sample = parseMatrix(
+			'demo',
+			[
+				'# Demo',
+				'',
+				'Does demo decide?',
+				'',
+				'## Reading',
+				'',
+				'Read `phase` and `event`.',
+				'',
+				'## Axes',
+				'',
+				'| column | part | from |',
+				'| --- | --- | --- |',
+				'| phase | condition | demo phases |',
+				'| event | condition | demo events |',
+				'| next | outcome | next state |',
+				'',
+				'## Rules',
+				'',
+				'| id | phase | event | next | why | state | today |',
+				'| --- | --- | --- | --- | --- | --- | --- |',
+				'| demo-1 | a | go | b | advances | holds | |',
+				'| demo-2 | b | stop | a | resets | holds | |',
+			].join('\n'),
+		)
+		expect(dropMatrixRow(sample, 'demo-1').rows.map((row) => row.id)).toEqual(['demo-2'])
+		expect(
+			replaceMatrixOutcomes(sample, 'demo-1', [{ key: 'next', value: 'c' }]).rows[0]?.outcomes,
+		).toEqual([{ key: 'next', value: 'c' }])
+		const conflicted = appendMatrixConflict(sample, 'demo-1', 'demo-3', [
+			{ key: 'next', value: 'z' },
+		])
+		expect(
+			traceMatrix(conflicted, { phase: 'a', event: 'go' }, 'ruled').conflicts.length,
+		).toBeGreaterThan(0)
+		expect(buildMatrixSubjects({ state: ['a', 'b'], event: ['go'] })).toEqual([
+			{ state: 'a', event: 'go' },
+			{ state: 'b', event: 'go' },
+		])
+		expect(CONFORMANCE_ROWS.length).toBeGreaterThan(0)
+		expect(tableSchemas('users')).toHaveLength(1)
+	})
+})
+
+describe('matrix loaders, subject runners, and StateScenario executors', () => {
+	it('loads database.md and cursor.md and runs individual and full matrix suites cleanly', async () => {
+		const dbMatrix = loadDatabaseMatrix()
+		const cursorMatrix = loadCursorMatrix()
+		expect(dbMatrix.scope).toBe('database')
+		expect(dbMatrix.rows.length).toBe(23)
+		expect(cursorMatrix.scope).toBe('cursor')
+		expect(cursorMatrix.rows.length).toBe(14)
+
+		const singleDb = await runDatabaseMatrixSubject('idle', 'open', 'memory', 'ok')
+		expect(singleDb.observed).toEqual({ to: 'open', error: 'ok' })
+		const singleCursor = await runCursorMatrixSubject('positioned', 'remove', 'active', 'yes')
+		expect(singleCursor.observed).toEqual({
+			error: 'ok',
+			to: 'cleared',
+			done: 'no',
+			present: 'no',
+		})
+
+		expect(await collectDatabaseMatrixCases()).toHaveLength(144)
+		expect(await collectCursorMatrixCases()).toHaveLength(64)
+		await expect(executeDatabaseLifecycleScenarios('memory')).resolves.toBeUndefined()
+		await expect(executeCursorLifecycleScenarios()).resolves.toBeUndefined()
 	})
 })

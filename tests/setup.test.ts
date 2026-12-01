@@ -1,53 +1,94 @@
 import type { DriverMetadata, Key, TableMap } from '@src/core'
 import { compileGuard, integerShape, stringShape } from '@orkestrel/contract'
 import {
+	CONFORMANCE_SCHEMA,
 	createDatabase,
 	createMemoryDriver,
 	StreamPage,
 	streamRecordedRows,
 	tallyCalls,
 } from '@src/core'
-import { collect, createRecorder, requireValue } from '@orkestrel/test'
+import { captureError, collect, createRecorder, requireValue } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
 import {
 	buildBenchRows,
 	buildCondition,
 	buildDoorQuery,
+	buildSeededPage,
+	buildShuffledBenchRows,
 	buildUserRows,
 	captureRefusal,
-	createDoorTable,
-	DOOR_ROWS,
-	FormStorage,
-	ILL_FORMED_RESULT,
-	isDatabaseModule,
-	readIllFormedText,
-	ScanGate,
-	streamThenFail,
+	collectHead,
 	collectRankStreamIds,
-	createContractSource,
-	createPartialBatchDriver,
-	createRecordedUsers,
-	interceptStorage,
+	completeFixture,
+	contextFor,
+	createAbortingRow,
+	createAdmissionBoundary,
+	createCompleteDriver,
 	createConstrainedUsersDatabase,
+	createContractSource,
+	createCrashingDriver,
 	createCursorDatabase,
+	createDescendingKeyDriver,
+	createDoorTable,
+	createDoublyBrokenDriver,
+	createHostileMetadata,
+	createHostileMigration,
+	createListedStorage,
 	createMemoryAdapter,
+	createMismatchedMetadataDriver,
+	createNestedPeopleTable,
+	createPartialBatchDriver,
+	createPlannedDriver,
 	createReconciliationDriver,
+	createRecordedUsers,
+	createRecordingDriver,
+	createReferenceLeakingDriver,
+	createRefusingDriver,
+	createRewritingDriver,
+	createSeededUsersTable,
+	createUnclonableMetadata,
 	createUserRow,
 	CURSOR_COLUMNS,
 	CURSOR_ROWS,
+	DatabaseCounter,
+	DOOR_ROWS,
+	emptyRows,
+	emptyValue,
+	failing,
+	FormStorage,
+	ILL_FORMED_RESULT,
 	INTEGRATION_TABLES,
+	interceptStorage,
+	isDatabaseModule,
 	IteratorSource,
+	readIllFormedText,
+	readPlannedSplit,
+	ready,
 	RECORDING_AGGREGATE,
 	RECORDING_ROW,
 	RecordingIterator,
 	recordUsersTable,
+	runPlannedTransaction,
+	ScanGate,
+	schema,
+	seedConformanceRows,
+	seedConformanceUsers,
 	seedConstrainedUsers,
-	seedRankRows,
 	seedCursorDatabase,
+	seeded,
+	seedRankRows,
 	seedUsersTable,
 	splitPlannedRead,
+	streamListedRows,
+	streamPlannedSplit,
+	streamRewrittenRows,
+	streamThenFail,
+	succeeding,
 	tableSchemas,
+	transactionView,
 	userRows,
+	userTable,
 } from './setup.js'
 
 // The base test setup module's proof (`tests/setup.ts`). Its subject is the exported test
@@ -559,5 +600,164 @@ describe('buildBenchRows and isDatabaseModule', () => {
 		expect(isDatabaseModule({ createDatabase })).toBe(false)
 		expect(isDatabaseModule({ createDatabase, createMemoryDriver: 'x' })).toBe(false)
 		expect(isDatabaseModule(null)).toBe(false)
+	})
+})
+
+describe('planned, complete, and refusing drivers', () => {
+	it('splits planned reads, journals planned transactions, and creates complete/refusing drivers', async () => {
+		const driver = createMemoryDriver()
+		await seedConformanceRows(driver)
+		const keys = await driver.keys('users')
+		expect(keys.length).toBeGreaterThan(0)
+		expect(
+			(
+				await readPlannedSplit(
+					driver,
+					'users',
+					{ conditions: [buildCondition('name', 'equals', ['Ada'])] },
+					'ignored',
+				)
+			).length,
+		).toBe(keys.length)
+		expect(await collect(streamPlannedSplit(driver, 'users', { limit: 1 }, 'native'))).toHaveLength(
+			1,
+		)
+		expect(await collect(emptyRows())).toEqual([])
+
+		const planned = createPlannedDriver('unscoped')
+		await planned.open(tableSchemas('users'))
+		await planned.write('users', 'u1', { id: 'u1', name: 'Ada', age: 36 })
+		await expect(
+			runPlannedTransaction(driver, planned, 'unscoped', async (scoped) => {
+				expect(scoped.plan).toBeUndefined()
+				await scoped.write('users', 'u-temp', { id: 'u-temp' })
+				throw new Error('rollback')
+			}),
+		).rejects.toThrow('rollback')
+		expect(await driver.read('users', 'u-temp')).toBeUndefined()
+
+		const complete = createCompleteDriver()
+		await complete.open(CONFORMANCE_SCHEMA)
+		await seedConformanceUsers(complete)
+		expect((await complete.keys('users')).length).toBeGreaterThan(0)
+
+		const refusing = createRefusingDriver(new Error('refused open'))
+		await expect(refusing.open(tableSchemas('users'))).rejects.toThrow('refused open')
+		await expect(refusing.transaction?.(async () => 'ok')).resolves.toBe('ok')
+	})
+})
+
+describe('transaction, context, boundary, and fixture helpers', () => {
+	it('creates transaction views, contexts, scopes, boundaries, metadata, and rows', async () => {
+		const { view, scope, driver } = await transactionView()
+		expect(scope.accepting).toBe(true)
+		expect(await view.table('users').keys()).toEqual([])
+		const context = contextFor('users')
+		expect(context.status).toBe('idle')
+		expect(await succeeding(42)(driver)).toEqual({ success: true, value: 42 })
+		expect(await failing('err')(driver)).toEqual({ success: false, error: 'err' })
+		await expect(ready()).resolves.toBeUndefined()
+		const boundary = createAdmissionBoundary()
+		expect(boundary.accepting).toBe(true)
+		expect(await boundary.track(async () => 7)).toBe(7)
+		expect(emptyValue()).toBeUndefined()
+
+		const unclonable = createUnclonableMetadata(new Error('bad clone'), tableSchemas('users'))
+		expect(captureError(() => unclonable.version)).toMatchObject({ message: 'bad clone' })
+
+		const controller = new AbortController()
+		const abortRow = createAbortingRow(controller, 'aborted-read')
+		expect(abortRow.payload).toBe('value')
+		expect(controller.signal.aborted).toBe(true)
+
+		const cleanupCalls: string[] = []
+		await expect(
+			completeFixture(
+				async () => {
+					throw new Error('op fail')
+				},
+				async () => {
+					cleanupCalls.push('cleaned')
+				},
+			),
+		).rejects.toThrow('op fail')
+		expect(cleanupCalls).toEqual(['cleaned'])
+
+		const counter = new DatabaseCounter()
+		const hostileMeta = createHostileMetadata(counter, tableSchemas('users'), 'hostile meta')
+		expect(captureError(() => hostileMeta.version)).toMatchObject({ message: 'hostile meta' })
+		const hostileMigration = createHostileMigration(
+			counter,
+			{ from: 0, to: 1, steps: [] },
+			'hostile mig',
+		)
+		expect(captureError(() => hostileMigration.metadata)).toMatchObject({ message: 'hostile mig' })
+		expect(counter.count).toBe(2)
+	})
+})
+
+describe('table, schema, recording, broken-driver, and bench helpers', () => {
+	it('builds user/nested tables, schemas, broken drivers, listed/rewriting drivers, and seeded pages', async () => {
+		const users = userTable()
+		expect(await users.keys()).toEqual([])
+		const seededUsers = await createSeededUsersTable()
+		expect(await seededUsers.keys()).toEqual(['u1', 'u2', 'u3'])
+		const roleUsers = await seeded()
+		expect(await roleUsers.keys()).toEqual(['u1', 'u2', 'u3', 'u4'])
+		const nested = await createNestedPeopleTable()
+		expect(await nested.get('p1')).toEqual({ id: 'p1', profile: { name: 'Ada', age: 36 } })
+		expect(schema({ name: 'items' }).columns[0]?.name).toBe('id')
+
+		const rec = createRecordingDriver(true)
+		await rec.driver.open(tableSchemas('users'))
+		expect(await rec.driver.aggregate?.('users', 'count', 'age', {})).toBeUndefined()
+		expect(rec.aggregateCalls).toHaveLength(1)
+
+		const desc = createDescendingKeyDriver()
+		await desc.open(tableSchemas('users'))
+		await desc.write('users', 'a', { id: 'a' })
+		await desc.write('users', 'b', { id: 'b' })
+		expect(await desc.keys('users')).toEqual(['b', 'a'])
+
+		const leaking = createReferenceLeakingDriver()
+		await leaking.open(tableSchemas('users'))
+		expect(await leaking.keys('users')).toEqual([])
+
+		const doubly = createDoublyBrokenDriver()
+		await doubly.open(tableSchemas('users'))
+		expect(await doubly.keys('users')).toEqual([])
+
+		const mismatched = createMismatchedMetadataDriver()
+		expect(await mismatched.metadata?.()).toEqual({ version: 99, schema: [] })
+
+		const crashing = createCrashingDriver()
+		expect(() => crashing.scan('users')).toThrow('scan exploded')
+
+		const listed = createListedStorage([{ id: 'x1' }, { id: 'x2' }])
+		expect(await collect(listed.scan('users'))).toEqual([{ id: 'x1' }, { id: 'x2' }])
+		const mutable = [
+			{ id: 'a', tag: 'old' },
+			{ id: 'b', tag: 'keep' },
+		]
+		expect(
+			await collect(streamRewrittenRows(streamListedRows(mutable), 'tag', 'new', new Set(['b']))),
+		).toHaveLength(2)
+		expect(mutable.map((row) => row.tag)).toEqual(['new', 'keep'])
+
+		const rewriting = createRewritingDriver('name', 'rewritten', new Set(['u2']))
+		await rewriting.open(tableSchemas('users'))
+		await rewriting.write('users', 'u1', { id: 'u1', name: 'Ada' })
+		await rewriting.write('users', 'u2', { id: 'u2', name: 'Bo' })
+		const rewrittenRows = await collect(rewriting.scan('users'))
+		expect(rewrittenRows).toEqual([
+			{ id: 'u1', name: 'rewritten' },
+			{ id: 'u2', name: 'Bo' },
+		])
+
+		expect(buildShuffledBenchRows(5)).toHaveLength(5)
+		expect(buildSeededPage(42)).toEqual(buildSeededPage(42))
+		expect(await collectHead(streamThenFail([{ id: 'h1' }, { id: 'h2' }], 'stop'), 1)).toEqual([
+			{ id: 'h1' },
+		])
 	})
 })

@@ -512,7 +512,7 @@ describe('compileQuerySQL — order and paging', () => {
 		).toEqual({ sql: 'ORDER BY "age" DESC, "name" ASC, "id" ASC', parameters: [] })
 	})
 
-	it('does NOT double-append when the explicit order already includes the primary', () => {
+	it('avoids double-appending when the explicit order already includes the primary', () => {
 		// The primary already determines the order, so no tie-break term is appended —
 		// the explicit `"id"` (with its own direction) stays the sole/final determinant.
 		expect(
@@ -684,7 +684,7 @@ describe('compileOrderSQL', () => {
 		).toBe('ORDER BY "age" DESC, "name" ASC, "id" ASC')
 	})
 
-	it('does not double-append when an explicit term is already the primary', () => {
+	it('avoids double-appending when an explicit term is already the primary', () => {
 		expect(compileOrderSQL([{ column: 'id', direction: 'descending' }], SCHEMA)).toBe(
 			'ORDER BY "id" DESC',
 		)

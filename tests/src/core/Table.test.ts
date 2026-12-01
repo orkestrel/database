@@ -130,14 +130,14 @@ describe('Table — keyed CRUD (single)', () => {
 		expect(await users.get('u1')).toBeUndefined()
 	})
 
-	it('resolve returns the row or throws NOT_FOUND', async () => {
+	it('`resolve` returns the row or throws NOT_FOUND', async () => {
 		const users = userTable()
 		await users.set(createUserRow())
 		expect(await users.resolve('u1')).toEqual(createUserRow())
 		await expect(users.resolve('missing')).rejects.toMatchObject({ code: 'NOT_FOUND' })
 	})
 
-	it('add inserts and throws CONFLICT on a duplicate key', async () => {
+	it('`add` inserts and throws CONFLICT on a duplicate key', async () => {
 		const users = userTable()
 		expect(await users.add(createUserRow())).toBe('u1')
 		await expect(users.add(createUserRow())).rejects.toMatchObject({
@@ -158,7 +158,7 @@ describe('Table — keyed CRUD (single)', () => {
 		expect(await users.keys()).toEqual(['u1'])
 	})
 
-	it('set upserts (overwrites an existing key without conflict)', async () => {
+	it('`set` upserts (overwrites an existing key without conflict)', async () => {
 		const users = userTable()
 		await users.set(createUserRow())
 		await users.set({ id: 'u1', name: 'Ada Lovelace', age: 37 })
@@ -289,7 +289,7 @@ describe('Table — keyed CRUD (single)', () => {
 		expect(observed.write.count).toBe(0)
 	})
 
-	it('does not retry or fall back after a constant-generator add collision', async () => {
+	it('rejects a constant-generator add collision without retrying or falling back', async () => {
 		const count = new DatabaseCounter()
 		const db = createDatabase({
 			driver: createMemoryDriver(),
@@ -309,7 +309,7 @@ describe('Table — keyed CRUD (single)', () => {
 })
 
 describe('Table — batch overloads (array in → array out, same order)', () => {
-	it('set / get / has / update / remove accept one or many', async () => {
+	it('accepts one or many rows or keys across set, get, has, update, and remove', async () => {
 		const users = userTable()
 		// set(rows[]) → keys[] in input order
 		const keys = await users.set([
@@ -337,7 +337,7 @@ describe('Table — batch overloads (array in → array out, same order)', () =>
 		expect(await users.count()).toBe(0)
 	})
 
-	it('resolve(keys[]) returns rows in order or throws on any miss', async () => {
+	it('`resolve(keys[])` returns rows in order or throws on any miss', async () => {
 		const users = userTable()
 		await users.set([
 			{ id: 'u1', name: 'Ada', age: 36 },
@@ -347,7 +347,7 @@ describe('Table — batch overloads (array in → array out, same order)', () =>
 		await expect(users.resolve(['u1', 'missing'])).rejects.toMatchObject({ code: 'NOT_FOUND' })
 	})
 
-	it('add(rows[]) inserts no row when its final member conflicts', async () => {
+	it('`add(rows[])` inserts no row when its final member conflicts', async () => {
 		const users = userTable()
 		await users.add(createUserRow())
 		await expect(
@@ -359,7 +359,7 @@ describe('Table — batch overloads (array in → array out, same order)', () =>
 		expect(await users.keys()).toEqual(['u1'])
 	})
 
-	it('set(rows[]) writes no row when the contract refuses its final member', async () => {
+	it('`set(rows[])` writes no row when the contract refuses its final member', async () => {
 		const users = userTable()
 		await expect(
 			users.set([
@@ -370,7 +370,7 @@ describe('Table — batch overloads (array in → array out, same order)', () =>
 		expect(await users.keys()).toEqual([])
 	})
 
-	it('update(keys[]) writes no row when the contract refuses one merged row', async () => {
+	it('`update(keys[])` writes no row when the contract refuses one merged row', async () => {
 		const users = userTable()
 		await users.set([
 			{ id: 'u1', name: 'Ada', age: 36 },
@@ -887,7 +887,7 @@ describe('Table — records / count / aggregate (engine path)', () => {
 		expect(await users.aggregate('sum', 'age', { limit: 0, offset: 0 })).toBe(99)
 	})
 
-	it('count returns the matching total over the engine', async () => {
+	it('`count` returns the matching total over the engine', async () => {
 		const users = await createSeededUsersTable()
 		expect(await users.count()).toBe(3)
 		expect(
@@ -925,7 +925,7 @@ describe('Table — records / count / aggregate (engine path)', () => {
 		expect(await users.count()).toBe(2)
 	})
 
-	it('aggregate computes over the matched (not paged) rows', async () => {
+	it('`aggregate` computes over the matched (not paged) rows', async () => {
 		const users = await createSeededUsersTable()
 		expect(await users.aggregate('sum', 'age')).toBe(99)
 		expect(await users.aggregate('maximum', 'age')).toBe(41)
@@ -937,7 +937,7 @@ describe('Table — records / count / aggregate (engine path)', () => {
 		).toBe(38.5) // (36 + 41) / 2
 	})
 
-	it('aggregate returns undefined over an empty set', async () => {
+	it('`aggregate` returns undefined over an empty set', async () => {
 		const users = await createSeededUsersTable()
 		expect(
 			await users.aggregate('sum', 'age', {
@@ -988,7 +988,7 @@ describe('Table — scan (lazy streaming)', () => {
 		expect(rows.map((row) => row.id)).toEqual(['u2'])
 	})
 
-	it('a fresh call yields from the start even after an earlier consumer broke early', async () => {
+	it('yields from the start on a fresh call even after an earlier consumer broke early', async () => {
 		const users = await createSeededUsersTable()
 		const first: string[] = []
 		for await (const row of users.scan()) {
@@ -1070,7 +1070,7 @@ describe('Table — scan (lazy streaming)', () => {
 })
 
 describe('Table — query / cursor accessors', () => {
-	it('query() returns a fluent QueryInterface bound to the table', async () => {
+	it('returns a fluent QueryInterface bound to the table from query', async () => {
 		const db = createDatabase({
 			driver: createMemoryDriver(),
 			tables: {
@@ -1093,7 +1093,7 @@ describe('Table — query / cursor accessors', () => {
 		).toEqual(['u2'])
 	})
 
-	it('cursor() returns a CursorInterface positioned at the first row', async () => {
+	it('`cursor()` returns a CursorInterface positioned at the first row', async () => {
 		const users = userTable()
 		await users.set([
 			{ id: 'u1', name: 'Ada', age: 36 },
@@ -1135,7 +1135,7 @@ describe('Table — native hook dispatch', () => {
 		expect(input.conditions).toHaveLength(1)
 	})
 
-	it('count is the native count aggregate and ignores paging', async () => {
+	it('`count` uses the native count aggregate and ignores paging', async () => {
 		const { driver, aggregateCalls, recordsCalls } = createRecordingDriver()
 		const users = createDatabase({ driver, tables: HOOK_TABLES }).table('users')
 		await users.set({ id: 'stored', name: 'Stored', age: 30 })
@@ -1159,7 +1159,7 @@ describe('Table — native hook dispatch', () => {
 		expect(recordsCalls).toHaveLength(0)
 	})
 
-	it('aggregate prefers the native aggregate hook (conditions only) over records and the scan', async () => {
+	it('`aggregate` prefers the native aggregate hook (conditions only) over records and the scan', async () => {
 		const { driver, aggregateCalls, recordsCalls } = createRecordingDriver()
 		const users = createDatabase({ driver, tables: HOOK_TABLES }).table('users')
 		await users.set({ id: 'stored', name: 'Stored', age: 30 })
@@ -1244,7 +1244,7 @@ describe('Table — native hook dispatch', () => {
 // `undefined` at runtime under a non-optional recorder type.
 
 describe('Table — emitter (push observation surface)', () => {
-	it('set / add / update each fire one write carrying the key', async () => {
+	it('emits one write carrying the key for each of set, add, and update', async () => {
 		const users = userTable()
 		const events = createRecorders<TableEventMap, TableEvent>(users.emitter, TABLE_EVENTS)
 		await users.set(createUserRow()) // set → write
@@ -1263,7 +1263,7 @@ describe('Table — emitter (push observation surface)', () => {
 		expect(events.remove.calls).toEqual([['u1']])
 	})
 
-	it('a no-op update (absent key) emits no write', async () => {
+	it('emits no write for a no-op update on an absent key', async () => {
 		const users = userTable()
 		const events = createRecorders<TableEventMap, TableEvent>(users.emitter, TABLE_EVENTS)
 		expect(await users.update('missing', { age: 1 })).toBe(false)
@@ -1281,7 +1281,7 @@ describe('Table — emitter (push observation surface)', () => {
 		expect(events.clear.calls).toEqual([[]])
 	})
 
-	it('a batch write fires one write per row, in order', async () => {
+	it('fires one write per row in order for a batch write', async () => {
 		const users = userTable()
 		const events = createRecorders<TableEventMap, TableEvent>(users.emitter, TABLE_EVENTS)
 		await users.set([
@@ -1294,7 +1294,7 @@ describe('Table — emitter (push observation surface)', () => {
 		expect(events.remove.calls).toEqual([['u1'], ['u2']])
 	})
 
-	it('a VALIDATION failure (the row never reaches the driver) emits no write', async () => {
+	it('emits no write on a VALIDATION failure (the row never reaches the driver)', async () => {
 		const users = userTable()
 		const events = createRecorders<TableEventMap, TableEvent>(users.emitter, TABLE_EVENTS)
 		await expect(users.set({ id: 'u1', name: '', age: 36 })).rejects.toMatchObject({
@@ -1303,7 +1303,7 @@ describe('Table — emitter (push observation surface)', () => {
 		expect(events.write.count).toBe(0)
 	})
 
-	it('aborted point mutations emit no success event and leave state unchanged', async () => {
+	it('emits no success event and leaves state unchanged on aborted point mutations', async () => {
 		const users = userTable()
 		await users.set(createUserRow())
 		const events = createRecorders<TableEventMap, TableEvent>(users.emitter, TABLE_EVENTS)
@@ -1324,7 +1324,7 @@ describe('Table — emitter (push observation surface)', () => {
 		expect(await users.get('u2')).toBeUndefined()
 	})
 
-	it('EMIT SAFETY: a throwing write listener cannot corrupt the written row (the emitter isolates it)', async () => {
+	it('isolates a throwing write listener without corrupting the written row', async () => {
 		const users = userTable()
 		users.emitter.on('write', () => {
 			throw new Error('write observer blew up')
@@ -1340,7 +1340,7 @@ describe('Table — emitter (push observation surface)', () => {
 		expect(await users.count()).toBe(2)
 	})
 
-	it('EMIT SAFETY: a second throwing listener still lands the write (sibling isolation)', async () => {
+	it('isolates a second throwing listener so the write still lands', async () => {
 		const users = userTable()
 		users.emitter.on('write', () => {
 			throw new Error('write listener blew up')
@@ -1454,36 +1454,36 @@ describe('Table — emitter (push observation surface)', () => {
 describe('Table — the query door', () => {
 	// A query carries only its conditions and, to `collect`, its order, so a case reaches the
 	// door through a query when its fault sits in a list the query passes on.
-	for (const testCase of REFUSED_READS) {
-		const [list] = isArray(testCase.fault.path) ? testCase.fault.path : []
-		for (const path of DOOR_PATHS.filter(
-			(candidate) =>
-				!candidate.name.startsWith('query') ||
-				list === 'conditions' ||
-				(list === 'order' && candidate.name === 'query collect'),
-		)) {
-			it(`refuses ${testCase.name} through ${path.name} with no driver call`, async () => {
-				const { recorder, table } = await createDoorTable()
-				const { value: error, calls } = await recorder.measure(() =>
-					path.run(table, testCase.input).then(
-						() => undefined,
-						(caught: unknown) => caught,
-					),
-				)
-				expect(calls).toEqual([])
-				expect(isDatabaseError(error) ? error.code : error).toBe('VALIDATION')
-				expect(error).toMatchObject({
-					context: {
-						table: 'items',
-						faults:
-							testCase.second === undefined ? [testCase.fault] : [testCase.fault, testCase.second],
-						...(testCase.column === undefined ? {} : { column: testCase.column }),
-						...(testCase.operator === undefined ? {} : { operator: testCase.operator }),
-					},
-				})
-			})
-		}
-	}
+	it.for(
+		REFUSED_READS.flatMap((testCase) => {
+			const [list] = isArray(testCase.fault.path) ? testCase.fault.path : []
+			return DOOR_PATHS.filter(
+				(candidate) =>
+					!candidate.name.startsWith('query') ||
+					list === 'conditions' ||
+					(list === 'order' && candidate.name === 'query collect'),
+			).map((path) => ({ testCase, path, pathName: path.name, name: testCase.name }))
+		}),
+	)('refuses $name through $pathName with no driver call', async ({ testCase, path }) => {
+		const { recorder, table } = await createDoorTable()
+		const { value: error, calls } = await recorder.measure(() =>
+			path.run(table, testCase.input).then(
+				() => undefined,
+				(caught: unknown) => caught,
+			),
+		)
+		expect(calls).toEqual([])
+		expect(isDatabaseError(error) ? error.code : error).toBe('VALIDATION')
+		expect(error).toMatchObject({
+			context: {
+				table: 'items',
+				faults:
+					testCase.second === undefined ? [testCase.fault] : [testCase.fault, testCase.second],
+				...(testCase.column === undefined ? {} : { column: testCase.column }),
+				...(testCase.operator === undefined ? {} : { operator: testCase.operator }),
+			},
+		})
+	})
 
 	it('names the table, the column, its storage, the operator, and the expected class', async () => {
 		const { table } = await createDoorTable()
@@ -1745,15 +1745,13 @@ describe('Table — the query door', () => {
 		expect(value).toMatchObject({ code: 'VALIDATION', context: { table: 'items' } })
 	})
 
-	for (const testCase of ADMITTED_READS) {
-		it(`admits ${testCase.name}`, async () => {
-			const { table } = await createDoorTable()
-			expect((await table.records(testCase.input)).map((row) => row.id)).toEqual(testCase.ids)
-			expect(await table.count({ conditions: testCase.input.conditions ?? [] })).toBe(
-				testCase.input.limit === undefined ? testCase.ids.length : 1,
-			)
-		})
-	}
+	it.for(ADMITTED_READS)('admits $name', async (testCase) => {
+		const { table } = await createDoorTable()
+		expect((await table.records(testCase.input)).map((row) => row.id)).toEqual(testCase.ids)
+		expect(await table.count({ conditions: testCase.input.conditions ?? [] })).toBe(
+			testCase.input.limit === undefined ? testCase.ids.length : 1,
+		)
+	})
 })
 
 describe('Table — ill-formed text', () => {
@@ -1785,16 +1783,17 @@ describe('Table — ill-formed text', () => {
 		expect((await table.get('a'))?.tag).toBeNull()
 	})
 
-	for (const { name, run } of ILL_FORMED_KEYS) {
-		it(`refuses a lone surrogate in a key through ${name} with no driver call`, async () => {
+	it.for(ILL_FORMED_KEYS)(
+		'refuses a lone surrogate in a key through $name with no driver call',
+		async ({ run }) => {
 			const { recorder, table } = await createDoorTable()
 			const { value, calls } = await recorder.measure(() =>
 				run(table).catch((caught: unknown) => caught),
 			)
 			expect(calls).toEqual([])
 			expect(value).toMatchObject({ code: 'VALIDATION', context: { table: 'items', column: 'id' } })
-		})
-	}
+		},
+	)
 
 	it('admits a well-formed surrogate pair and round-trips a lone surrogate in a json cell', async () => {
 		const { table } = await createDoorTable()

@@ -1,30 +1,41 @@
+import { createIndexedDBDatabase } from '@orkestrel/indexeddb'
+import { requireValue } from '@orkestrel/test'
+import { createIndexedDBDriver } from '@src/browser'
 import { describe, expect, it } from 'vitest'
 import {
+	armVersionBump,
 	BENCH_KEYS,
 	BENCH_ROWS,
 	BenchBatches,
 	buildBenchRow,
 	buildItem,
 	buildItems,
+	collectCursor,
+	deleteDatabase,
+	indexedDBDatabase,
 	ITEM_INDEX_NAMES,
+	memoryDatabase,
 	mintDatabase,
+	putIndexedDBValue,
+	putTripwire,
 	readCounter,
+	readIndexedDBValue,
+	readStoredIndexes,
+	ROWS,
+	runMutatingStream,
+	runPagedMutationScan,
+	seedBenchRecords,
+	seedItems,
+	sortById,
 } from './setupBrowser.js'
 
-// The browser test setup module's proof (`tests/setupBrowser.ts`). Its subject is the exported
-// test infrastructure the `src:browser` suites are driven over.
-//
-// Proven here is the host-independent half: `mintDatabase`, which is arithmetic over a module
-// counter, and the row builders and constant tables the plan suites and the bench read. The
-// DOM-driving half reads `globalThis.indexedDB` or a live `IDBDatabase`. The consuming suites
-// prove each against real Chromium storage on every case they set up:
-// `tests/src/browser/drivers/IndexedDBDriver.test.ts` proves `deleteDatabase`,
-// `putIndexedDBValue`, `readIndexedDBValue`, `putTripwire`, `seedItems`, `armVersionBump`, and
-// `readStoredIndexes`; `tests/src/browser/integration.test.ts` proves `indexedDBDatabase`; and
-// `tests/src/browser/factories.test.ts` and `tests/src/browser/helpers.test.ts` reuse
-// `deleteDatabase` and `mintDatabase`. `seedBenchRecords`, `collectCursor`, and each
-// `BENCH_CELLS` operation run in the bench `tests/src/browser/drivers/IndexedDBDriver.bench.ts`,
-// which no gate collects: it asserts that each cell's table and wrapper arms answer alike.
+// The browser test setup module's proof (`tests/setupBrowser.ts`). Its subject is every exported
+// helper the `src:browser` suites rely on — both the host-independent builders (`mintDatabase`,
+// `buildItem`, `buildItems`, `buildBenchRow`, `BenchBatches`, `sortById`) and the live Chromium
+// IndexedDB helpers (`deleteDatabase`, `putIndexedDBValue`, `readIndexedDBValue`,
+// `memoryDatabase`, `indexedDBDatabase`, `putTripwire`, `seedItems`, `armVersionBump`,
+// `seedBenchRecords`, `collectCursor`, `runPagedMutationScan`, `runMutatingStream`,
+// `readStoredIndexes`).
 //
 // Each expectation arrives by a route `tests/setupBrowser.ts` does not share: literal rows,
 // literal index names, and set membership rather than a recomputed value.
@@ -102,5 +113,129 @@ describe('buildBenchRow, BenchBatches, and BENCH_KEYS', () => {
 		expect([...keys].every((key) => key.startsWith('k') && Number(key.slice(1)) < BENCH_ROWS)).toBe(
 			true,
 		)
+	})
+})
+
+describe('putIndexedDBValue, readIndexedDBValue, deleteDatabase, and readStoredIndexes', () => {
+	it('persists arbitrary values, reads stored index names, and deletes the database', async () => {
+		const name = mintDatabase('database-setup-browser-raw')
+		await deleteDatabase(name)
+		const wrapper = createIndexedDBDatabase({
+			name,
+			stores: { items: { indexes: [{ name: 'tag', path: 'tag' }] } },
+		})
+		try {
+			const native = await wrapper.connect()
+			await putIndexedDBValue(native, 'items', 'raw-1', { id: 'raw-1', tag: 'alpha' })
+			expect(await readIndexedDBValue(native, 'items', 'raw-1')).toEqual({
+				id: 'raw-1',
+				tag: 'alpha',
+			})
+			expect(await readIndexedDBValue(native, 'items', 'missing')).toBeUndefined()
+			wrapper.close()
+			expect(await readStoredIndexes(name, 'items')).toEqual(['tag'])
+			await deleteDatabase(name)
+			expect(await readStoredIndexes(name, 'items')).toEqual([])
+		} finally {
+			wrapper.close()
+			await deleteDatabase(name)
+		}
+	})
+})
+
+describe('memoryDatabase, indexedDBDatabase, and sortById', () => {
+	it('opens matching user tables across memory and IndexedDB and sorts rows by id', async () => {
+		const name = mintDatabase('database-setup-browser-dbs')
+		await deleteDatabase(name)
+		const memory = memoryDatabase()
+		const browser = indexedDBDatabase(name)
+		try {
+			await memory.table('users').set([...ROWS].reverse())
+			await browser.table('users').set([...ROWS].reverse())
+			const sortedMemory = sortById(await memory.table('users').records())
+			const sortedBrowser = sortById(await browser.table('users').records())
+			expect(sortedMemory.map((row) => row.id)).toEqual(ROWS.map((row) => row.id))
+			expect(sortedBrowser).toEqual(sortedMemory)
+		} finally {
+			await memory.close()
+			await browser.close()
+			await deleteDatabase(name)
+		}
+	})
+})
+
+describe('seedItems, putTripwire, runPagedMutationScan, and runMutatingStream', () => {
+	it('seeds item rows, triggers DRIVER on planted tripwires, and collects mutating scans and streams', async () => {
+		const name = mintDatabase('database-setup-browser-items')
+		await deleteDatabase(name)
+		const driver = createIndexedDBDriver(name)
+		const seededRows = buildItems(6)
+		const { database, items } = await seedItems(driver, seededRows)
+		try {
+			const scanned = await runPagedMutationScan(items, seededRows, 3)
+			expect(scanned.map((row) => row.id)).toEqual(seededRows.map((row) => row.id))
+			expect(await items.get('k0003')).toMatchObject({ score: -1 })
+			const stream = requireValue(driver.stream).bind(driver)
+			const streamed = await runMutatingStream(stream('items', {}), async () => {
+				await items.update('k0004', { tag: 'updated' })
+			})
+			expect(streamed).toEqual(['k0000', 'k0001', 'k0002', 'k0003', 'k0004', 'k0005'])
+			await putTripwire(name, 'items', 'zz', { rank: 999 })
+			await expect(driver.read('items', 'zz')).rejects.toMatchObject({ code: 'DRIVER' })
+		} finally {
+			await database.close()
+			await deleteDatabase(name)
+		}
+	})
+})
+
+describe('armVersionBump', () => {
+	it('releases its held connection on versionchange and bumps the database version', async () => {
+		const name = mintDatabase('database-setup-browser-bump')
+		await deleteDatabase(name)
+		const initial = createIndexedDBDatabase({ name, version: 1, stores: {} })
+		try {
+			await initial.connect()
+			initial.close()
+			const armed = await armVersionBump(name, 4)
+			const waiter = createIndexedDBDatabase({ name, version: 2, stores: {} })
+			const check = createIndexedDBDatabase({ name, stores: {} })
+			try {
+				const opened = await waiter.connect()
+				expect(opened.version).toBe(2)
+				waiter.close()
+				await armed.settled
+				expect((await check.connect()).version).toBe(4)
+			} finally {
+				waiter.close()
+				check.close()
+			}
+		} finally {
+			initial.close()
+			await deleteDatabase(name)
+		}
+	})
+})
+
+describe('seedBenchRecords and collectCursor', () => {
+	it('seeds bench records with declared indexes and collects bounded cursor slices', async () => {
+		const name = mintDatabase('database-setup-browser-bench')
+		await deleteDatabase(name)
+		await seedBenchRecords(name, 5)
+		const wrapper = createIndexedDBDatabase({ name, stores: { records: {} } })
+		try {
+			expect(await readStoredIndexes(name, 'records')).toEqual(['organization', 'rank'])
+			await wrapper.connect()
+			const desc = await collectCursor(
+				await wrapper.store('records').cursor({ direction: 'prev' }),
+				[],
+				3,
+			)
+			expect(desc.map((row) => row.id)).toEqual(['k0000004', 'k0000003', 'k0000002'])
+			expect(await collectCursor(null, [], 3)).toEqual([])
+		} finally {
+			wrapper.close()
+			await deleteDatabase(name)
+		}
 	})
 })

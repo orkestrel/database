@@ -7,18 +7,18 @@ import { DatabaseFixture } from '../../setup.js'
 
 const connection = new DatabaseFixture<SQLiteConnection>()
 
-beforeEach(() => {
-	const database = createSQLiteDatabase({ path: ':memory:' })
-	database.connect()
-	connection.hold(new SQLiteConnection(database))
-})
-
-afterEach(() => {
-	connection.value.database.close()
-	connection.clear()
-})
-
 describe('SQLiteConnection', () => {
+	beforeEach(() => {
+		const database = createSQLiteDatabase({ path: ':memory:' })
+		database.connect()
+		connection.hold(new SQLiteConnection(database))
+	})
+
+	afterEach(() => {
+		connection.value.database.close()
+		connection.clear()
+	})
+
 	it('returns the one cached statement for a text, and a fresh one for another text', () => {
 		const statement = connection.value.prepare('SELECT ? AS "answer"')
 		expect(connection.value.prepare('SELECT ? AS "answer"')).toBe(statement)

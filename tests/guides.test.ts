@@ -112,7 +112,7 @@ await new GuideCommand({
 	const manifest = parseJSON(requireValue(files['package.json'], 'Missing inventory: package.json'))
 	if (!isRecord(manifest)) throw new Error('Invalid package manifest: package.json')
 
-	it('manifest lists at least one guide', () => {
+	it('lists at least one guide in the manifest', () => {
 		expect(report.input).toEqual([])
 		expect(rows.length).toBeGreaterThan(0)
 		expect(rows.map((row) => row.entry.spec)).toContain(GUIDE_SPEC)
@@ -364,14 +364,14 @@ await new GuideCommand({
 	// real sources, so a changed return breaks here rather than shipping. Each transcription
 	// names the guide line it mirrors. Change a fence, change the transcription beside it.
 	describe('flagship fences: core helpers', () => {
-		it('migrateRows drops the removed column (guides/database.md:1554-1556)', () => {
+		it('`migrateRows` drops the removed column (guides/database.md:1554-1556)', () => {
 			const records = [{ id: 'a', name: 'Ada', legacy: true }]
 			expect(
 				migrateRows(records, [{ operation: 'column.remove', table: 'users', column: 'legacy' }]),
 			).toEqual([{ id: 'a', name: 'Ada' }])
 		})
 
-		it('cloneDriverMetadata returns a deeply frozen distinct copy (guides/database.md:1667-1669)', () => {
+		it('`cloneDriverMetadata` returns a deeply frozen distinct copy (guides/database.md:1667-1669)', () => {
 			const source = {
 				version: 3,
 				schema: [
@@ -389,7 +389,7 @@ await new GuideCommand({
 			expect(metadata !== source).toBe(true)
 		})
 
-		it('the comparison and pattern helpers return what the fence claims (guides/database.md:2020-2023)', () => {
+		it('returns what the fence claims for the comparison and pattern helpers (guides/database.md:2020-2023)', () => {
 			expect(compareValues(1, 2)).toBe(-1)
 			expect(matchesWildcardPattern('hello', 'h%o', '%', '_', true)).toBe(true)
 			expect(matchesLikePattern('Hello', 'h%o')).toBe(true)
@@ -397,7 +397,7 @@ await new GuideCommand({
 			expect(matchesGlobPattern('hello', 'h*o')).toBe(true)
 		})
 
-		it('the condition helpers return what the fence claims (guides/database.md:2031-2033)', () => {
+		it('returns what the fence claims for the condition helpers (guides/database.md:2031-2033)', () => {
 			const condition: Condition = {
 				column: 'age',
 				operator: 'above',
@@ -409,14 +409,14 @@ await new GuideCommand({
 			expect(filterRows([{ age: 36 }, { age: 12 }], [condition])).toEqual([{ age: 36 }])
 		})
 
-		it('the aggregate and projection helpers return what the fence claims (guides/database.md:2038-2042)', () => {
+		it('returns what the fence claims for the aggregate and projection helpers (guides/database.md:2038-2042)', () => {
 			expect(computeAggregate([{ age: 36 }, { age: 18 }], 'average', 'age')).toBe(27)
 			expect(extractKey({ id: 'u1' }, 'id')).toBe('u1')
 			expect(shapeToColumnStorage(integerShape())).toBe('integer')
 			expect(equalsValue({ a: [1, { b: 2 }] }, { a: [1, { b: 2 }] })).toBe(true)
 		})
 
-		it('planMigration returns the versioned step plan the fence claims (guides/database.md:1548)', () => {
+		it('`planMigration` returns the versioned step plan the fence claims (guides/database.md:1548)', () => {
 			const deployed: readonly TableSchema[] = [
 				{
 					name: 'users',
@@ -448,7 +448,7 @@ await new GuideCommand({
 			])
 		})
 
-		it('auditDriver resolves an empty finding list for a conformant driver (guides/database.md:1770-1771)', async () => {
+		it('`auditDriver` resolves an empty finding list for a conformant driver (guides/database.md:1770-1771)', async () => {
 			const findings = await auditDriver(() => createMemoryDriver())
 			expect(findings).toEqual([])
 		})
@@ -457,7 +457,7 @@ await new GuideCommand({
 		// literal: the fence's compile against the interface proves the shape, not an implementor's
 		// behaviour. `tests/src/core/DatabaseContext.test.ts` and `tests/src/core/TransactionScope.test.ts`
 		// drive the real implementors of this boundary.
-		it('the admission boundary reports accepting and returns the tracked result (guides/database.md:1472-1473)', async () => {
+		it('reports accepting and returns the tracked result on the admission boundary (guides/database.md:1472-1473)', async () => {
 			const boundary: AdmissionInterface = createAdmissionBoundary()
 			expect(boundary.accepting).toBe(true)
 			expect(await boundary.track(async () => 42)).toBe(42)
@@ -475,7 +475,7 @@ await new GuideCommand({
 			indexes: [],
 		}
 
-		it('compileQuerySQL emits the fence text and parameters (guides/database.md:2135-2138)', () => {
+		it('`compileQuerySQL` emits the fence text and parameters (guides/database.md:2135-2138)', () => {
 			expect(
 				compileQuerySQL(
 					{ conditions: [{ column: 'age', operator: 'from', values: [18], connector: 'and' }] },
@@ -484,7 +484,7 @@ await new GuideCommand({
 			).toEqual({ sql: 'WHERE "age" >= ? ORDER BY "id" ASC', parameters: [18] })
 		})
 
-		it('the SQL emitters return what the fence claims (guides/database.md:2140-2148)', () => {
+		it('returns what the fence claims for the SQL emitters (guides/database.md:2140-2148)', () => {
 			expect(quoteIdentifier('order')).toBe('"order"')
 			expect(deriveSQLiteIndexName('users', ['age'])).toBe('idx_5_users_3_age')
 			expect(compileColumnSQL('integer')).toBe('INTEGER')
@@ -500,7 +500,7 @@ await new GuideCommand({
 			expect(schemaToIndexes(schema)).toEqual([])
 		})
 
-		it('the planner returns what the fence claims', () => {
+		it('returns what the fence claims for the planner', () => {
 			const native: Condition = { column: 'age', operator: 'above', values: [18], connector: 'and' }
 			const residual: Condition = {
 				column: 'age',
@@ -538,7 +538,7 @@ await new GuideCommand({
 	// values, which this Node project has no host for; `tests/src/browser/helpers.test.ts`
 	// asserts them in real Chromium. The two host-independent claims transcribe here.
 	describe('flagship fences: browser helpers', () => {
-		it('isKey and deriveIndexedDBIndexName return what the fence claims (guides/database.md:2362-2364)', () => {
+		it('returns what the fence claims for isKey and deriveIndexedDBIndexName (guides/database.md:2362-2364)', () => {
 			expect(isKey('u1')).toBe(true)
 			expect(isKey(true)).toBe(false)
 			expect(deriveIndexedDBIndexName(['city', 'age'])).toBe('2#4:city3:age')
@@ -626,8 +626,9 @@ await new GuideCommand({
 		})
 	})
 
-	for (const { entry, guide, source } of rows) {
-		describe(`${entry.concept}`, () => {
+	describe.for(rows.map((row) => ({ ...row, concept: row.entry.concept })))(
+		'$concept',
+		({ entry, guide, source }) => {
 			it('uses only listed fence languages', () => {
 				expect(report.fences.filter((finding) => finding.spec === entry.spec)).toEqual([])
 			})
@@ -734,6 +735,6 @@ await new GuideCommand({
 				expect(source.methods('TableInterface').map((method) => method.name)).toContain('count')
 				expect(source.methods('QueryInterface').map((method) => method.name)).toContain('count')
 			})
-		})
-	}
+		},
+	)
 })

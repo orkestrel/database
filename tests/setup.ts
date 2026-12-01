@@ -2553,3 +2553,35 @@ export async function* streamThenFail(rows: readonly Row[], message: string): As
 	yield* rows
 	throw new Error(message)
 }
+
+/**
+ * Collects at most `limit` items from an async iterable and closes the iterator early.
+ *
+ * @param source - The async iterable to read
+ * @param limit - Maximum number of items to collect
+ * @returns The collected prefix
+ */
+export async function collectHead<T>(
+	source: AsyncIterable<T>,
+	limit: number,
+): Promise<readonly T[]> {
+	if (limit <= 0) return []
+	const collected: T[] = []
+	for await (const item of source) {
+		collected.push(item)
+		if (collected.length >= limit) break
+	}
+	return collected
+}
+
+/**
+ * Writes every {@link CONFORMANCE_ROWS} entry into the `'users'` table of an already-opened driver.
+ *
+ * @param driver - The opened driver under test
+ */
+export async function seedConformanceUsers(driver: DriverInterface): Promise<void> {
+	for (const row of CONFORMANCE_ROWS) {
+		const key = extractKey(row, 'id')
+		if (key !== undefined) await driver.write('users', key, row)
+	}
+}

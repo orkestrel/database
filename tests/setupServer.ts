@@ -1,6 +1,15 @@
-import type { ColumnSchema } from '@src/core'
+import type { ColumnSchema, CursorInterface } from '@src/core'
 import type { DatabaseInterface, IndexMap, RowOf, TableInterface } from '@src/core'
-import { createDatabase, createMemoryDriver, StorageRecorder } from '@src/core'
+import { createDatabase, createMemoryDriver, isDatabaseError, StorageRecorder } from '@src/core'
+import type {
+	Matrix,
+	MatrixCase,
+	MatrixOutcome,
+	MatrixSubject,
+	MatrixTransitionOptions,
+	MatrixValue,
+	StateScenario,
+} from '@orkestrel/test'
 import {
 	attempt,
 	booleanShape,
@@ -27,7 +36,13 @@ import {
 	readPlannedAggregate,
 	readPlannedRows,
 } from '@src/core'
-import { collect, waitForEvent } from '@orkestrel/test'
+import {
+	collect,
+	createTeardown,
+	executeScenarios,
+	parseMatrix,
+	waitForEvent,
+} from '@orkestrel/test'
 import type { JSONDriver } from '@src/server'
 import type { TeardownInterface } from '@orkestrel/test'
 import { fileURLToPath } from 'node:url'
@@ -48,6 +63,7 @@ import type { SQLiteDatabaseInterface, SQLiteValue } from '@orkestrel/sqlite'
 import { createSQLiteDatabase } from '@orkestrel/sqlite'
 import {
 	compileQuerySQL,
+	createJSONDriver,
 	createSQLiteDriver,
 	SQLiteDriver as SQLiteDriverClass,
 	planSQLiteQuery,
@@ -64,6 +80,7 @@ import {
 	readFileSync,
 	readdirSync,
 	statSync,
+	writeFileSync,
 	writeSync,
 } from 'node:fs'
 import { parseProjectConfig, scanDiagnostics } from '@orkestrel/probe/server'
@@ -2084,12 +2101,13 @@ export const EXPLAIN_SCHEMA: TableSchema = {
 }
 
 /**
- * Creates an in-memory SQLite database holding 3000 rows of {@link EXPLAIN_SCHEMA}, with no
- * `sqlite_stat1` until the caller runs `ANALYZE`.
+ * Creates an in-memory SQLite database holding 3000 rows of {@link EXPLAIN_SCHEMA}, optionally
+ * populated with `sqlite_stat1` through `ANALYZE`.
  *
+ * @param analyze - When `true`, runs `ANALYZE` before returning; defaults to `false`
  * @returns The connected database; the caller closes it
  */
-export function createExplainDatabase(): SQLiteDatabaseInterface {
+export function createExplainDatabase(analyze = false): SQLiteDatabaseInterface {
 	const database = createSQLiteDatabase({ path: ':memory:' })
 	database.connect()
 	database.execute(schemaToTable(EXPLAIN_SCHEMA))
@@ -2108,6 +2126,7 @@ export function createExplainDatabase(): SQLiteDatabaseInterface {
 			])
 		}
 	})
+	if (analyze) database.execute('ANALYZE')
 	return database
 }
 
@@ -2749,4 +2768,1029 @@ export async function createBenchDatabase(
 	const wrapper = createSQLiteDatabase({ path })
 	wrapper.connect()
 	return { database, wrapper }
+}
+
+/**
+ * Holds the ESM/CJS cross-copy branded-error probe run against the installed distribution package.
+ */
+export const BRANDED_ERROR_PROBE_SOURCE = `import assert from 'node:assert/strict'
+import { cpSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { dirname, join } from 'node:path'
+const require = createRequire(import.meta.url)
+const installed = dirname(require.resolve('@orkestrel/database/package.json'))
+cpSync(installed, join(dirname(installed), 'database-copy'), { recursive: true })
+const modules = [
+	await import('@orkestrel/database'),
+	require('@orkestrel/database'),
+	await import('@orkestrel/database-copy'),
+	require('@orkestrel/database-copy'),
+]
+const brand = Symbol.for('@orkestrel/database.DatabaseError')
+assert.equal(new Set(modules.map((entry) => entry.DatabaseError)).size, modules.length)
+assert.notEqual(modules[0].DatabaseError, modules[1].DatabaseError)
+assert.notEqual(modules[0].DatabaseError, modules[2].DatabaseError)
+for (const creator of modules) {
+	const original = new creator.DatabaseError('CONFLICT', 'failure', { table: 'users' })
+	class DerivedError extends creator.DatabaseError {}
+	const derived = new DerivedError('NOT_FOUND', 'missing')
+	derived.name = 'RenamedSubclass'
+	assert.deepEqual(Object.getOwnPropertyDescriptor(original, brand), {
+		value: original, enumerable: false, writable: false, configurable: false,
+	})
+	const plain = {}
+	Object.defineProperty(plain, brand, { value: plain })
+	const unbranded = Object.assign(new Error('look-alike'), { name: 'DatabaseError', code: 'CONFLICT' })
+	const refused = new creator.DatabaseError('VALIDATION', 'failure', {
+		table: 'users', faults: [{ reason: 'extra', path: ['nickname'] }],
+	})
+	const corrupt = new creator.DatabaseError('VALIDATION', 'failure', {
+		table: 'users', faults: [{ reason: 'extra', path: ['nickname'], value: 'Ace' }],
+	})
+	for (const observer of modules) {
+		assert.equal(observer.isDatabaseError(original), true)
+		assert.equal(observer.isDatabaseError(derived), true)
+		assert.equal(observer.isDatabaseError(refused), true)
+		assert.equal(observer.isDatabaseError(corrupt), false)
+		assert.equal(observer.isDatabaseError(unbranded), false)
+		assert.equal(observer.isDatabaseError(new Proxy(original, {})), false)
+		assert.equal(observer.isDatabaseError(plain), false)
+	}
+}
+process.stdout.write('branded-errors\\n')
+`
+
+/**
+ * Writes a TypeScript or JavaScript module into a directory, runs Node on it, and returns its trimmed stdout.
+ *
+ * @param directory - The working directory to write and run in
+ * @param filename - Relative script filename
+ * @param source - Script contents
+ * @returns Trimmed standard output
+ */
+export function runNodeProbe(directory: string, filename: string, source: string): string {
+	const path = join(directory, filename)
+	mkdirSync(dirname(path), { recursive: true })
+	writeFileSync(path, source, 'utf8')
+	const result = spawnSync(process.execPath, [path], {
+		cwd: directory,
+		encoding: 'utf8',
+		windowsHide: true,
+	})
+	if (result.error !== undefined) throw result.error
+	const output = `${result.stdout ?? ''}${result.stderr ?? ''}`.trim()
+	if (result.status !== 0) {
+		throw new Error(`Node probe '${filename}' exited with ${String(result.status)}: ${output}`)
+	}
+	return output
+}
+
+/**
+ * Returns a shallow copy of a {@link Matrix} with one rule row removed by `id` (for negative-control testing).
+ *
+ * @param matrix - The source matrix
+ * @param id - The row identifier to drop
+ * @returns A matrix copy lacking that row
+ */
+export function dropMatrixRow(matrix: Matrix, id: string): Matrix {
+	return {
+		...matrix,
+		rows: matrix.rows.filter((row) => row.id !== id),
+	}
+}
+
+/**
+ * Returns a copy of a {@link Matrix} whose matching row replaces its active or ruled outcomes (for negative-control testing).
+ *
+ * @param matrix - The source matrix
+ * @param id - The row identifier to update
+ * @param outcomes - Replacement outcomes
+ * @param time - Whether to replace `'ruled'` outcomes or `'today'` overrides; defaults to `'ruled'`
+ * @returns A matrix copy with the row's outcomes replaced
+ */
+export function replaceMatrixOutcomes(
+	matrix: Matrix,
+	id: string,
+	outcomes: readonly MatrixOutcome[],
+): Matrix {
+	return {
+		...matrix,
+		rows: matrix.rows.map((row) => (row.id === id ? { ...row, outcomes } : row)),
+	}
+}
+
+/**
+ * Appends a cloned row carrying conflicting outcome(s) under a fresh `id` (for negative-control testing).
+ *
+ * @param matrix - The source matrix
+ * @param sourceId - The existing row identifier to clone checks from
+ * @param conflictId - The new row identifier to append
+ * @param outcomes - Conflicting outcomes for the appended row
+ * @returns A matrix copy carrying the conflicting row
+ */
+export function appendMatrixConflict(
+	matrix: Matrix,
+	sourceId: string,
+	conflictId: string,
+	outcomes: readonly MatrixOutcome[],
+): Matrix {
+	const template = matrix.rows.find((row) => row.id === sourceId)
+	if (template === undefined) throw new Error(`Matrix row '${sourceId}' does not exist`)
+	return {
+		...matrix,
+		rows: [...matrix.rows, { ...template, id: conflictId, outcomes }],
+	}
+}
+
+/**
+ * Computes the Cartesian product of named scalar axis domains as {@link MatrixSubject} records.
+ *
+ * @param domains - Mapping from condition field names to their candidate scalar values
+ * @returns Every combination across all declared fields
+ */
+export function buildMatrixSubjects(
+	domains: Readonly<Record<string, readonly MatrixValue[]>>,
+): readonly MatrixSubject[] {
+	return Object.entries(domains).reduce<readonly MatrixSubject[]>(
+		(subjects, [field, values]) =>
+			subjects.flatMap((subject) => values.map((value) => ({ ...subject, [field]: value }))),
+		[{}],
+	)
+}
+
+/** Names the lifecycle states covered by `tests/fixtures/matrices/database.md`. */
+export type DatabaseMatrixState = 'idle' | 'open' | 'failed' | 'closed'
+
+/** Names the lifecycle events covered by `tests/fixtures/matrices/database.md`. */
+export type DatabaseMatrixEvent = 'open' | 'migrate' | 'import' | 'transact' | 'tableOp' | 'close'
+
+/** Names the storage drivers exercised by `tests/fixtures/matrices/database.md`. */
+export type DatabaseMatrixDriver = 'memory' | 'json' | 'sqlite'
+
+/** Names the input classification axis in `tests/fixtures/matrices/database.md`. */
+export type DatabaseMatrixKind = 'ok' | 'fault'
+
+/** Lists every lifecycle state modeled in `database.md`. */
+export const DATABASE_STATES: readonly DatabaseMatrixState[] = Object.freeze([
+	'idle',
+	'open',
+	'failed',
+	'closed',
+])
+
+/** Lists every lifecycle event modeled in `database.md`. */
+export const DATABASE_LIFECYCLE_EVENTS: readonly DatabaseMatrixEvent[] = Object.freeze([
+	'open',
+	'migrate',
+	'import',
+	'transact',
+	'tableOp',
+	'close',
+])
+
+/** Lists every driver backend modeled in `database.md`. */
+export const DATABASE_DRIVERS: readonly DatabaseMatrixDriver[] = Object.freeze([
+	'memory',
+	'json',
+	'sqlite',
+])
+
+/** Lists every input class modeled in `database.md`. */
+export const DATABASE_KINDS: readonly DatabaseMatrixKind[] = Object.freeze(['ok', 'fault'])
+
+/** Lists spoken rationale checks verifying every prose claim in `database.md` is grounded. */
+export const DATABASE_SPOKEN: ReadonlyArray<readonly [RegExp, readonly string[]]> = Object.freeze([
+	[/\bdriver\b/iu, ['driver']],
+	[/\b(?:fault|faulty)\b/iu, ['kind']],
+	[/\b(?:idle|failed)\b/u, ['from']],
+])
+
+/** Holds transition-model completeness and reachability options for `database.md`. */
+export const DATABASE_MATRIX_OPTIONS: MatrixTransitionOptions = Object.freeze({
+	states: DATABASE_STATES,
+	events: DATABASE_LIFECYCLE_EVENTS,
+	initial: ['idle'],
+	terminal: ['closed'],
+	from: 'from',
+	event: 'event',
+	to: 'to',
+	guards: buildMatrixSubjects({ driver: DATABASE_DRIVERS, kind: DATABASE_KINDS }),
+})
+
+/** Names the cursor lifecycle states covered by `tests/fixtures/matrices/cursor.md`. */
+export type CursorMatrixState = 'positioned' | 'cleared' | 'exhausted' | 'closed'
+
+/** Names the cursor operations covered by `tests/fixtures/matrices/cursor.md`. */
+export type CursorMatrixEvent = 'next' | 'update' | 'remove' | 'close'
+
+/** Names the enclosing transaction scope state in `tests/fixtures/matrices/cursor.md`. */
+export type CursorMatrixScope = 'active' | 'settled'
+
+/** Names whether another unread row remains ahead of the cursor. */
+export type CursorMatrixMore = 'yes' | 'no'
+
+/** Lists every cursor state modeled in `cursor.md`. */
+export const CURSOR_STATES: readonly CursorMatrixState[] = Object.freeze([
+	'positioned',
+	'cleared',
+	'exhausted',
+	'closed',
+])
+
+/** Lists every cursor operation modeled in `cursor.md`. */
+export const CURSOR_EVENTS: readonly CursorMatrixEvent[] = Object.freeze([
+	'next',
+	'update',
+	'remove',
+	'close',
+])
+
+/** Lists every scope state modeled in `cursor.md`. */
+export const CURSOR_SCOPES: readonly CursorMatrixScope[] = Object.freeze(['active', 'settled'])
+
+/** Lists whether another unread key follows the cursor position. */
+export const CURSOR_MORE: readonly CursorMatrixMore[] = Object.freeze(['yes', 'no'])
+
+/** Lists spoken rationale checks verifying every prose claim in `cursor.md` is grounded. */
+export const CURSOR_SPOKEN: ReadonlyArray<readonly [RegExp, readonly string[]]> = Object.freeze([
+	[/\bscope\b/iu, ['scope']],
+	[/\bmore rows\b/iu, ['more']],
+	[/\b(?:positioned|cleared|exhausted)\b/u, ['from']],
+])
+
+/** Holds transition-model completeness and reachability options for `cursor.md`. */
+export const CURSOR_MATRIX_OPTIONS: MatrixTransitionOptions = Object.freeze({
+	states: CURSOR_STATES,
+	events: CURSOR_EVENTS,
+	initial: ['positioned'],
+	terminal: ['closed'],
+	from: 'from',
+	event: 'event',
+	to: 'to',
+	guards: buildMatrixSubjects({ scope: CURSOR_SCOPES, more: CURSOR_MORE }),
+})
+
+const MATRIX_USERS_COLUMNS = {
+	id: stringShape(),
+	name: stringShape(),
+}
+
+const MATRIX_CURSOR_COLUMNS = {
+	id: stringShape(),
+	rank: integerShape(),
+}
+
+const MATRIX_ALPHA_SCHEMA: readonly TableSchema[] = Object.freeze([
+	{
+		name: 'alpha',
+		primary: 'id',
+		columns: [{ name: 'id', storage: 'text', optional: false, nullable: false }],
+		indexes: [],
+	},
+])
+
+const MATRIX_BETA_SCHEMA: readonly TableSchema[] = Object.freeze([
+	{
+		name: 'beta',
+		primary: 'id',
+		columns: [{ name: 'id', storage: 'text', optional: false, nullable: false }],
+		indexes: [],
+	},
+])
+
+/**
+ * Loads and parses `tests/fixtures/matrices/database.md`.
+ *
+ * @returns The parsed `database` {@link Matrix}
+ */
+export function loadDatabaseMatrix(): Matrix {
+	return parseMatrix(
+		'database',
+		readFileSync(join(WORKSPACE_ROOT, 'tests', 'fixtures', 'matrices', 'database.md'), 'utf8'),
+	)
+}
+
+/**
+ * Loads and parses `tests/fixtures/matrices/cursor.md`.
+ *
+ * @returns The parsed `cursor` {@link Matrix}
+ */
+export function loadCursorMatrix(): Matrix {
+	return parseMatrix(
+		'cursor',
+		readFileSync(join(WORKSPACE_ROOT, 'tests', 'fixtures', 'matrices', 'cursor.md'), 'utf8'),
+	)
+}
+
+interface MatrixDriverHandle {
+	readonly driver: DriverInterface
+	readonly seedMismatchVersion: () => Promise<void>
+	readonly seedAlphaMetadata: () => Promise<void>
+	readonly cleanup: () => void
+}
+
+function createDriverAtPath(kind: 'json' | 'sqlite', path: string): DriverInterface {
+	return kind === 'json' ? createJSONDriver(path) : createSQLiteDriver({ path })
+}
+
+function createMatrixDriverHandle(kind: DatabaseMatrixDriver): MatrixDriverHandle {
+	if (kind === 'memory') {
+		const driver = createMemoryDriver()
+		return {
+			driver,
+			async seedMismatchVersion(): Promise<void> {
+				await driver.open(MATRIX_ALPHA_SCHEMA)
+				await driver.stamp?.({ version: 2, schema: MATRIX_ALPHA_SCHEMA })
+				await driver.close()
+			},
+			async seedAlphaMetadata(): Promise<void> {
+				await driver.open(MATRIX_ALPHA_SCHEMA)
+				await driver.stamp?.({ version: 1, schema: MATRIX_ALPHA_SCHEMA })
+				await driver.close()
+			},
+			cleanup(): void {},
+		}
+	}
+	const temp = tempDatabasePath()
+	return {
+		driver: createDriverAtPath(kind, temp.path),
+		async seedMismatchVersion(): Promise<void> {
+			const setup = createDriverAtPath(kind, temp.path)
+			try {
+				await setup.open(MATRIX_ALPHA_SCHEMA)
+				await setup.stamp?.({ version: 2, schema: MATRIX_ALPHA_SCHEMA })
+			} finally {
+				await setup.close()
+			}
+		},
+		async seedAlphaMetadata(): Promise<void> {
+			const setup = createDriverAtPath(kind, temp.path)
+			try {
+				await setup.open(MATRIX_ALPHA_SCHEMA)
+				await setup.stamp?.({ version: 1, schema: MATRIX_ALPHA_SCHEMA })
+			} finally {
+				await setup.close()
+			}
+		},
+		cleanup: temp.cleanup,
+	}
+}
+
+async function measureDatabaseError(work: () => Promise<void> | void): Promise<string> {
+	try {
+		await work()
+		return 'ok'
+	} catch (error) {
+		if (isDatabaseError(error)) return error.code.toLowerCase()
+		return 'rollback'
+	}
+}
+
+function createMatrixDatabase(
+	driver: DriverInterface,
+): DatabaseInterface<{ readonly users: typeof MATRIX_USERS_COLUMNS }> {
+	return createDatabase({
+		driver,
+		tables: { users: MATRIX_USERS_COLUMNS },
+		version: 1,
+	})
+}
+
+async function arrangeMatrixDatabase(
+	from: DatabaseMatrixState,
+	event: DatabaseMatrixEvent,
+	kind: DatabaseMatrixKind,
+	handle: MatrixDriverHandle,
+): Promise<DatabaseInterface<{ readonly users: typeof MATRIX_USERS_COLUMNS }>> {
+	if (from === 'idle' && event === 'open' && kind === 'fault') {
+		await handle.seedMismatchVersion()
+	}
+	if (from === 'idle' && event === 'migrate' && kind === 'ok') {
+		await handle.seedAlphaMetadata()
+	}
+	if (from === 'idle' && event === 'migrate' && kind === 'fault') {
+		await handle.seedAlphaMetadata()
+	}
+	if (from === 'failed') {
+		await handle.seedAlphaMetadata()
+	}
+	const db = createMatrixDatabase(handle.driver)
+	if (from === 'open') {
+		await db.open()
+	}
+	if (from === 'failed') {
+		await db.migrate(MATRIX_BETA_SCHEMA).catch(() => undefined)
+	}
+	if (from === 'closed') {
+		await db.open()
+		await db.close()
+	}
+	return db
+}
+
+async function applyDatabaseLifecycleEvent(
+	db: DatabaseInterface<{ readonly users: typeof MATRIX_USERS_COLUMNS }>,
+	event: DatabaseMatrixEvent,
+	kind: DatabaseMatrixKind,
+): Promise<string> {
+	if (event === 'open') {
+		return measureDatabaseError(() => db.open())
+	}
+	if (event === 'migrate') {
+		const deployed = kind === 'ok' ? MATRIX_ALPHA_SCHEMA : MATRIX_BETA_SCHEMA
+		return measureDatabaseError(async () => {
+			await db.migrate(deployed)
+		})
+	}
+	if (event === 'import') {
+		return measureDatabaseError(() => {
+			db.import({ notes: { id: stringShape() } })
+		})
+	}
+	if (event === 'transact') {
+		return measureDatabaseError(async () => {
+			await db.transaction(async (scope) => {
+				await scope.table('users').set({ id: 'u1', name: 'Ada' })
+				if (kind === 'fault') throw new Error('transaction fault')
+			})
+		})
+	}
+	if (event === 'tableOp') {
+		return measureDatabaseError(async () => {
+			await db.table('users').set({ id: 'u1', name: kind === 'ok' ? 'Ada' : '\uD800' })
+		})
+	}
+	return measureDatabaseError(() => db.close())
+}
+
+async function observeDatabaseState(
+	db: DatabaseInterface<{ readonly users: typeof MATRIX_USERS_COLUMNS }>,
+	from: DatabaseMatrixState,
+	event: DatabaseMatrixEvent,
+	error: string,
+): Promise<DatabaseMatrixState> {
+	if (db.status === 'closed') return 'closed'
+	if (db.status === 'open') return 'open'
+	if (from === 'failed' || (event === 'migrate' && error === 'migration')) {
+		const probe = await measureDatabaseError(() => db.open())
+		if (probe === 'migration') return 'failed'
+	}
+	return 'idle'
+}
+
+/**
+ * Executes one real `(from, event, driver, kind)` combination against `MemoryDriver`, `JSONDriver`,
+ * or `SQLiteDriver` and returns its observed {@link MatrixCase}.
+ *
+ * @param from - Arranged initial lifecycle state
+ * @param event - Operation to apply
+ * @param driver - Storage backend under test
+ * @param kind - Valid or faulting input class
+ * @returns The observed matrix case
+ */
+export async function runDatabaseMatrixSubject(
+	from: DatabaseMatrixState,
+	event: DatabaseMatrixEvent,
+	driver: DatabaseMatrixDriver,
+	kind: DatabaseMatrixKind,
+): Promise<MatrixCase> {
+	const handle = createMatrixDriverHandle(driver)
+	const db = await arrangeMatrixDatabase(from, event, kind, handle)
+	try {
+		const error = await applyDatabaseLifecycleEvent(db, event, kind)
+		const to = await observeDatabaseState(db, from, event, error)
+		return {
+			label: `${from}/${event}/${driver}/${kind}`,
+			subject: { from, event, driver, kind },
+			observed: { to, error },
+		}
+	} finally {
+		await db.close()
+		handle.cleanup()
+	}
+}
+
+/**
+ * Executes every `(from, event, driver, kind)` combination over real `MemoryDriver`, `JSONDriver`,
+ * and `SQLiteDriver` `Database` instances.
+ *
+ * @returns All observed {@link MatrixCase} records (`144` total)
+ */
+export async function collectDatabaseMatrixCases(): Promise<readonly MatrixCase[]> {
+	const cases: MatrixCase[] = []
+	for (const from of DATABASE_STATES) {
+		for (const event of DATABASE_LIFECYCLE_EVENTS) {
+			for (const driver of DATABASE_DRIVERS) {
+				for (const kind of DATABASE_KINDS) {
+					cases.push(await runDatabaseMatrixSubject(from, event, driver, kind))
+				}
+			}
+		}
+	}
+	return cases
+}
+
+async function arrangeCursorInTransaction(
+	items: TableInterface<{ readonly id: string; readonly rank: number }>,
+	from: CursorMatrixState,
+): Promise<CursorInterface<{ readonly id: string; readonly rank: number }>> {
+	const cursor = await items.cursor()
+	if (from === 'cleared') await cursor.remove()
+	if (from === 'exhausted') {
+		while (!cursor.done) await cursor.next()
+	}
+	if (from === 'closed') cursor.close()
+	return cursor
+}
+
+async function applyCursorEvent(
+	cursor: CursorInterface<{ readonly id: string; readonly rank: number }>,
+	event: CursorMatrixEvent,
+): Promise<string> {
+	if (event === 'next') return measureDatabaseError(() => cursor.next())
+	if (event === 'update') return measureDatabaseError(() => cursor.update({ rank: 99 }))
+	if (event === 'remove') return measureDatabaseError(() => cursor.remove())
+	cursor.close()
+	return 'ok'
+}
+
+function classifyCursorState(
+	cursor: CursorInterface<{ readonly id: string; readonly rank: number }>,
+	from: CursorMatrixState,
+	event: CursorMatrixEvent,
+): CursorMatrixState {
+	if (event === 'close' || from === 'closed') return 'closed'
+	if (cursor.done) return 'exhausted'
+	if (cursor.value === undefined) return 'cleared'
+	return 'positioned'
+}
+
+/**
+ * Executes one real `(from, event, scope, more)` cursor transition case against a live
+ * `Database` transaction and `Cursor`.
+ *
+ * @param from - Arranged cursor state
+ * @param event - Cursor operation to execute
+ * @param scope - Active or settled enclosing transaction scope
+ * @param more - Whether a second unread key follows the initial row
+ * @returns The observed {@link MatrixCase}
+ */
+async function runSettledCursorCase(
+	db: DatabaseInterface<{ readonly items: typeof MATRIX_CURSOR_COLUMNS }>,
+	from: CursorMatrixState,
+	event: CursorMatrixEvent,
+): Promise<Readonly<Record<string, MatrixValue>>> {
+	const cursor = await db.transaction((tx) => arrangeCursorInTransaction(tx.table('items'), from))
+	const error = await applyCursorEvent(cursor, event)
+	return {
+		error,
+		to: classifyCursorState(cursor, from, event),
+		done: cursor.done ? 'yes' : 'no',
+		present: cursor.value !== undefined ? 'yes' : 'no',
+	}
+}
+
+export async function runCursorMatrixSubject(
+	from: CursorMatrixState,
+	event: CursorMatrixEvent,
+	scope: CursorMatrixScope,
+	more: CursorMatrixMore,
+): Promise<MatrixCase> {
+	const db = createDatabase({
+		driver: createMemoryDriver(),
+		tables: { items: MATRIX_CURSOR_COLUMNS },
+	})
+	try {
+		const initialRows =
+			more === 'yes'
+				? [
+						{ id: 'a', rank: 1 },
+						{ id: 'b', rank: 2 },
+					]
+				: [{ id: 'a', rank: 1 }]
+		await db.table('items').set(initialRows)
+		const settledOutcome =
+			scope === 'active'
+				? await db.transaction(async (tx) => {
+						const cursor = await arrangeCursorInTransaction(tx.table('items'), from)
+						const error = await applyCursorEvent(cursor, event)
+						return {
+							error,
+							to: classifyCursorState(cursor, from, event),
+							done: cursor.done ? 'yes' : 'no',
+							present: cursor.value !== undefined ? 'yes' : 'no',
+						}
+					})
+				: await runSettledCursorCase(db, from, event)
+		return {
+			label: `${from}/${event}/${scope}/${more}`,
+			subject: { from, event, scope, more },
+			observed: settledOutcome,
+		}
+	} finally {
+		await db.close()
+	}
+}
+
+/**
+ * Executes every `(from, event, scope, more)` combination over real `Database` transactions and
+ * `Cursor` instances.
+ *
+ * @returns All observed {@link MatrixCase} records (`64` total)
+ */
+export async function collectCursorMatrixCases(): Promise<readonly MatrixCase[]> {
+	const cases: MatrixCase[] = []
+	for (const from of CURSOR_STATES) {
+		for (const event of CURSOR_EVENTS) {
+			for (const scope of CURSOR_SCOPES) {
+				for (const more of CURSOR_MORE) {
+					cases.push(await runCursorMatrixSubject(from, event, scope, more))
+				}
+			}
+		}
+	}
+	return cases
+}
+
+/** Carries one live `Database` scenario fixture across `arrange`, `act`, and `assert`. */
+export interface DatabaseScenarioContext {
+	readonly driver: DatabaseMatrixDriver
+	readonly kind: DatabaseMatrixKind
+	readonly expectedError: string
+	readonly handle: MatrixDriverHandle
+	readonly db: DatabaseInterface<{ readonly users: typeof MATRIX_USERS_COLUMNS }>
+}
+
+interface DatabaseScenarioSpec {
+	readonly name: string
+	readonly from: DatabaseMatrixState
+	readonly event: DatabaseMatrixEvent
+	readonly to: DatabaseMatrixState
+	readonly kind: DatabaseMatrixKind
+	readonly expectedError: string
+}
+
+const DATABASE_SCENARIO_SPECS: readonly DatabaseScenarioSpec[] = Object.freeze([
+	{
+		name: 'idle + open (ok) -> open',
+		from: 'idle',
+		event: 'open',
+		to: 'open',
+		kind: 'ok',
+		expectedError: 'ok',
+	},
+	{
+		name: 'idle + open (fault) -> open',
+		from: 'idle',
+		event: 'open',
+		to: 'open',
+		kind: 'fault',
+		expectedError: 'migration',
+	},
+	{
+		name: 'idle + migrate (ok) -> open',
+		from: 'idle',
+		event: 'migrate',
+		to: 'open',
+		kind: 'ok',
+		expectedError: 'ok',
+	},
+	{
+		name: 'idle + migrate (fault) -> failed',
+		from: 'idle',
+		event: 'migrate',
+		to: 'failed',
+		kind: 'fault',
+		expectedError: 'migration',
+	},
+	{
+		name: 'idle + import -> idle',
+		from: 'idle',
+		event: 'import',
+		to: 'idle',
+		kind: 'ok',
+		expectedError: 'ok',
+	},
+	{
+		name: 'idle + transact (commit) -> open',
+		from: 'idle',
+		event: 'transact',
+		to: 'open',
+		kind: 'ok',
+		expectedError: 'ok',
+	},
+	{
+		name: 'idle + transact (rollback) -> open',
+		from: 'idle',
+		event: 'transact',
+		to: 'open',
+		kind: 'fault',
+		expectedError: 'rollback',
+	},
+	{
+		name: 'idle + tableOp (ok) -> open',
+		from: 'idle',
+		event: 'tableOp',
+		to: 'open',
+		kind: 'ok',
+		expectedError: 'ok',
+	},
+	{
+		name: 'idle + tableOp (fault) -> open',
+		from: 'idle',
+		event: 'tableOp',
+		to: 'open',
+		kind: 'fault',
+		expectedError: 'validation',
+	},
+	{
+		name: 'idle + close -> closed',
+		from: 'idle',
+		event: 'close',
+		to: 'closed',
+		kind: 'ok',
+		expectedError: 'ok',
+	},
+	{
+		name: 'open + migrate -> open (conflict)',
+		from: 'open',
+		event: 'migrate',
+		to: 'open',
+		kind: 'ok',
+		expectedError: 'conflict',
+	},
+	{
+		name: 'open + close -> closed',
+		from: 'open',
+		event: 'close',
+		to: 'closed',
+		kind: 'ok',
+		expectedError: 'ok',
+	},
+	{
+		name: 'failed + open -> failed',
+		from: 'failed',
+		event: 'open',
+		to: 'failed',
+		kind: 'ok',
+		expectedError: 'migration',
+	},
+	{
+		name: 'failed + migrate (ok) -> open',
+		from: 'failed',
+		event: 'migrate',
+		to: 'open',
+		kind: 'ok',
+		expectedError: 'ok',
+	},
+	{
+		name: 'failed + close -> closed',
+		from: 'failed',
+		event: 'close',
+		to: 'closed',
+		kind: 'ok',
+		expectedError: 'ok',
+	},
+	{
+		name: 'closed + open -> closed',
+		from: 'closed',
+		event: 'open',
+		to: 'closed',
+		kind: 'ok',
+		expectedError: 'closed',
+	},
+	{
+		name: 'closed + migrate -> closed (conflict)',
+		from: 'closed',
+		event: 'migrate',
+		to: 'closed',
+		kind: 'ok',
+		expectedError: 'conflict',
+	},
+	{
+		name: 'closed + close -> closed',
+		from: 'closed',
+		event: 'close',
+		to: 'closed',
+		kind: 'ok',
+		expectedError: 'ok',
+	},
+])
+
+/**
+ * Executes the representative `Database` lifecycle {@link StateScenario} suite through `executeScenarios`
+ * on a real driver backend (`MemoryDriver`, `JSONDriver`, or `SQLiteDriver`).
+ *
+ * @param driver - The storage driver backend to exercise
+ */
+export async function executeDatabaseLifecycleScenarios(
+	driver: DatabaseMatrixDriver,
+): Promise<void> {
+	const teardown = createTeardown()
+	const recorded = new Map<string, { error: string; state: DatabaseMatrixState }>()
+	const scenarios: ReadonlyArray<
+		StateScenario<DatabaseMatrixState, DatabaseMatrixEvent, DatabaseScenarioContext>
+	> = DATABASE_SCENARIO_SPECS.map((spec) => ({
+		transition: {
+			name: spec.name,
+			from: spec.from,
+			event: spec.event,
+			to: spec.to,
+		},
+		async arrange(): Promise<void> {},
+		async act(context, event): Promise<void> {
+			const error = await applyDatabaseLifecycleEvent(context.db, event, context.kind)
+			const state = await observeDatabaseState(context.db, spec.from, event, error)
+			recorded.set(spec.name, { error, state })
+		},
+		assert(_context, to): void {
+			const seen = recorded.get(spec.name)
+			if (seen === undefined) throw new Error(`Missing scenario record for ${spec.name}`)
+			if (seen.state !== to) {
+				throw new Error(`Expected state '${to}' but observed '${seen.state}' for ${spec.name}`)
+			}
+			if (seen.error !== spec.expectedError) {
+				throw new Error(
+					`Expected error '${spec.expectedError}' but observed '${seen.error}' for ${spec.name}`,
+				)
+			}
+		},
+	}))
+	try {
+		await executeScenarios(scenarios, async (scenario) => {
+			const spec = DATABASE_SCENARIO_SPECS.find((each) => each.name === scenario.transition.name)
+			if (spec === undefined) {
+				throw new Error(`Unknown database scenario '${scenario.transition.name}'`)
+			}
+			const handle = createMatrixDriverHandle(driver)
+			teardown.add(handle.cleanup)
+			const db = await arrangeMatrixDatabase(spec.from, spec.event, spec.kind, handle)
+			teardown.add(() => db.close())
+			return {
+				driver,
+				kind: spec.kind,
+				expectedError: spec.expectedError,
+				handle,
+				db,
+			}
+		})
+	} finally {
+		await teardown.destroy()
+	}
+}
+
+/** Carries one live `Cursor` scenario outcome across `arrange`, `act`, and `assert`. */
+export interface CursorScenarioContext {
+	readonly from: CursorMatrixState
+	readonly event: CursorMatrixEvent
+	readonly scope: CursorMatrixScope
+	readonly more: CursorMatrixMore
+	readonly expectedError: string
+}
+
+interface CursorScenarioSpec {
+	readonly name: string
+	readonly from: CursorMatrixState
+	readonly event: CursorMatrixEvent
+	readonly to: CursorMatrixState
+	readonly scope: CursorMatrixScope
+	readonly more: CursorMatrixMore
+	readonly expectedError: string
+}
+
+const CURSOR_SCENARIO_SPECS: readonly CursorScenarioSpec[] = Object.freeze([
+	{
+		name: 'positioned + next (more=yes) -> positioned',
+		from: 'positioned',
+		event: 'next',
+		to: 'positioned',
+		scope: 'active',
+		more: 'yes',
+		expectedError: 'ok',
+	},
+	{
+		name: 'positioned + next (more=no) -> exhausted',
+		from: 'positioned',
+		event: 'next',
+		to: 'exhausted',
+		scope: 'active',
+		more: 'no',
+		expectedError: 'ok',
+	},
+	{
+		name: 'positioned + update -> positioned',
+		from: 'positioned',
+		event: 'update',
+		to: 'positioned',
+		scope: 'active',
+		more: 'yes',
+		expectedError: 'ok',
+	},
+	{
+		name: 'positioned + remove -> cleared',
+		from: 'positioned',
+		event: 'remove',
+		to: 'cleared',
+		scope: 'active',
+		more: 'yes',
+		expectedError: 'ok',
+	},
+	{
+		name: 'cleared + next (more=yes) -> positioned',
+		from: 'cleared',
+		event: 'next',
+		to: 'positioned',
+		scope: 'active',
+		more: 'yes',
+		expectedError: 'ok',
+	},
+	{
+		name: 'cleared + next (more=no) -> exhausted',
+		from: 'cleared',
+		event: 'next',
+		to: 'exhausted',
+		scope: 'active',
+		more: 'no',
+		expectedError: 'ok',
+	},
+	{
+		name: 'positioned + next (settled) -> positioned (conflict)',
+		from: 'positioned',
+		event: 'next',
+		to: 'positioned',
+		scope: 'settled',
+		more: 'yes',
+		expectedError: 'conflict',
+	},
+	{
+		name: 'exhausted + close (settled) -> closed',
+		from: 'exhausted',
+		event: 'close',
+		to: 'closed',
+		scope: 'settled',
+		more: 'no',
+		expectedError: 'ok',
+	},
+])
+
+/**
+ * Executes the representative `Cursor` lifecycle {@link StateScenario} suite through `executeScenarios`
+ * over live `Database` transactions and cursors.
+ */
+export async function executeCursorLifecycleScenarios(): Promise<void> {
+	const recorded = new Map<string, { readonly error: string; readonly to: CursorMatrixState }>()
+	const scenarios: ReadonlyArray<
+		StateScenario<CursorMatrixState, CursorMatrixEvent, CursorScenarioContext>
+	> = CURSOR_SCENARIO_SPECS.map((spec) => ({
+		transition: {
+			name: spec.name,
+			from: spec.from,
+			event: spec.event,
+			to: spec.to,
+		},
+		arrange(): void {},
+		async act(context): Promise<void> {
+			const observedCase = await runCursorMatrixSubject(
+				context.from,
+				context.event,
+				context.scope,
+				context.more,
+			)
+			const rawTo = observedCase.observed.to
+			const rawError = observedCase.observed.error
+			const to: CursorMatrixState =
+				rawTo === 'positioned' || rawTo === 'cleared' || rawTo === 'exhausted' || rawTo === 'closed'
+					? rawTo
+					: spec.from
+			recorded.set(spec.name, {
+				to,
+				error: typeof rawError === 'string' ? rawError : '',
+			})
+		},
+		assert(_context, to): void {
+			const seen = recorded.get(spec.name)
+			if (seen === undefined) throw new Error(`Missing cursor scenario record for ${spec.name}`)
+			if (seen.to !== to) {
+				throw new Error(`Expected cursor state '${to}' but observed '${seen.to}' for ${spec.name}`)
+			}
+			if (seen.error !== spec.expectedError) {
+				throw new Error(
+					`Expected error '${spec.expectedError}' but observed '${seen.error}' for ${spec.name}`,
+				)
+			}
+		},
+	}))
+	await executeScenarios(scenarios, (scenario) => {
+		const spec = CURSOR_SCENARIO_SPECS.find((each) => each.name === scenario.transition.name)
+		if (spec === undefined) {
+			throw new Error(`Unknown cursor scenario '${scenario.transition.name}'`)
+		}
+		return {
+			from: spec.from,
+			event: spec.event,
+			scope: spec.scope,
+			more: spec.more,
+			expectedError: spec.expectedError,
+		}
+	})
 }

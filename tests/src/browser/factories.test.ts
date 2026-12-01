@@ -15,12 +15,12 @@ import { deleteDatabase, mintDatabase } from '../../setupBrowser.js'
 
 const name = new DatabaseFixture<string>()
 
-afterEach(async () => {
-	if (name.current !== undefined) await deleteDatabase(name.value)
-	name.clear()
-})
-
 describe('createIndexedDBDriver', () => {
+	afterEach(async () => {
+		if (name.current !== undefined) await deleteDatabase(name.value)
+		name.clear()
+	})
+
 	it('returns a working DriverInterface (open, write, read back, scan)', async () => {
 		name.hold(mintDatabase('database-idbdriver-factory'))
 		await deleteDatabase(name.value)

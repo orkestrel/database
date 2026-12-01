@@ -57,7 +57,7 @@ describe('findAccessPlan — pushable operators on the primary key', () => {
 		expect(plan.range?.upperOpen).toBe(false)
 	})
 
-	it('above → lowerBound exclusive', () => {
+	it('maps `above` to an exclusive lowerBound', () => {
 		const plan = findAccessPlan(
 			{ conditions: [buildCondition('id', 'above', ['m'])] },
 			SCHEMA,
@@ -69,7 +69,7 @@ describe('findAccessPlan — pushable operators on the primary key', () => {
 		expect(plan.range?.upper).toBeUndefined()
 	})
 
-	it('below → upperBound exclusive', () => {
+	it('maps `below` to an exclusive upperBound', () => {
 		const plan = findAccessPlan(
 			{ conditions: [buildCondition('id', 'below', ['m'])] },
 			SCHEMA,
@@ -81,7 +81,7 @@ describe('findAccessPlan — pushable operators on the primary key', () => {
 		expect(plan.range?.lower).toBeUndefined()
 	})
 
-	it('from → lowerBound inclusive', () => {
+	it('maps `from` to an inclusive lowerBound', () => {
 		const plan = findAccessPlan(
 			{ conditions: [buildCondition('id', 'from', ['m'])] },
 			SCHEMA,
@@ -92,7 +92,7 @@ describe('findAccessPlan — pushable operators on the primary key', () => {
 		expect(plan.range?.lowerOpen).toBe(false)
 	})
 
-	it('to → upperBound inclusive', () => {
+	it('maps `to` to an inclusive upperBound', () => {
 		const plan = findAccessPlan(
 			{ conditions: [buildCondition('id', 'to', ['m'])] },
 			SCHEMA,
@@ -103,7 +103,7 @@ describe('findAccessPlan — pushable operators on the primary key', () => {
 		expect(plan.range?.upperOpen).toBe(false)
 	})
 
-	it('between → bound, both ends inclusive', () => {
+	it('maps `between` to an inclusive bound on both ends', () => {
 		const plan = findAccessPlan(
 			{ conditions: [buildCondition('id', 'between', ['a', 'z'])] },
 			SCHEMA,
@@ -118,7 +118,7 @@ describe('findAccessPlan — pushable operators on the primary key', () => {
 })
 
 describe('findAccessPlan — pushable operators on a single-column secondary index', () => {
-	it('a numeric secondary-index column reads that index by name', () => {
+	it('reads a numeric secondary-index column by index name', () => {
 		const plan = findAccessPlan(
 			{ conditions: [buildCondition('age', 'from', [18])] },
 			SCHEMA,
@@ -129,7 +129,7 @@ describe('findAccessPlan — pushable operators on a single-column secondary ind
 		expect(plan.range?.lowerOpen).toBe(false)
 	})
 
-	it('equals on the indexed column → IDBKeyRange.only on that index', () => {
+	it('maps `equals` on an indexed column to IDBKeyRange.only on that index', () => {
 		const plan = findAccessPlan(
 			{ conditions: [buildCondition('age', 'equals', [41])] },
 			SCHEMA,
@@ -140,7 +140,7 @@ describe('findAccessPlan — pushable operators on a single-column secondary ind
 		expect(plan.range?.upper).toBe(41)
 	})
 
-	it('a range-exact column with NO index falls back to a full scan', () => {
+	it('falls back to a full scan for a range-exact column with no index', () => {
 		// `name` is text (orderable) but has no secondary index → cannot push.
 		const plan = findAccessPlan(
 			{ conditions: [buildCondition('name', 'equals', ['Ada'])] },
@@ -152,7 +152,7 @@ describe('findAccessPlan — pushable operators on a single-column secondary ind
 })
 
 describe('findAccessPlan — conditions that cannot push (full scan)', () => {
-	it('a non-orderable boolean column → full scan', () => {
+	it('falls back to a full scan on a non-orderable boolean column', () => {
 		const plan = findAccessPlan(
 			{ conditions: [buildCondition('active', 'equals', [true])] },
 			SCHEMA,
@@ -161,7 +161,7 @@ describe('findAccessPlan — conditions that cannot push (full scan)', () => {
 		expect(plan).toEqual(WHOLE)
 	})
 
-	it('a json column → full scan', () => {
+	it('falls back to a full scan on a json column', () => {
 		const plan = findAccessPlan(
 			{ conditions: [buildCondition('payload', 'equals', ['x'])] },
 			SCHEMA,
@@ -170,7 +170,7 @@ describe('findAccessPlan — conditions that cannot push (full scan)', () => {
 		expect(plan).toEqual(WHOLE)
 	})
 
-	it('a nested-array FieldPath (descends a json value) → full scan', () => {
+	it('falls back to a full scan on a nested-array FieldPath descending a json value', () => {
 		const plan = findAccessPlan(
 			{ conditions: [buildCondition(['payload', 'tag'], 'equals', ['green'])] },
 			SCHEMA,
@@ -179,7 +179,7 @@ describe('findAccessPlan — conditions that cannot push (full scan)', () => {
 		expect(plan).toEqual(WHOLE)
 	})
 
-	it('a column absent from the schema → full scan', () => {
+	it('falls back to a full scan on a column absent from the schema', () => {
 		const plan = findAccessPlan(
 			{ conditions: [buildCondition('missing', 'equals', ['x'])] },
 			SCHEMA,
@@ -188,7 +188,7 @@ describe('findAccessPlan — conditions that cannot push (full scan)', () => {
 		expect(plan).toEqual(WHOLE)
 	})
 
-	it('starts on a text column reads the prefix range up to its successor', () => {
+	it('reads the prefix range up to its successor for `starts` on a text column', () => {
 		const plan = findAccessPlan(
 			{ conditions: [buildCondition('id', 'starts', ['u'])] },
 			SCHEMA,
@@ -200,7 +200,7 @@ describe('findAccessPlan — conditions that cannot push (full scan)', () => {
 		expect(plan.range?.upperOpen).toBe(true)
 	})
 
-	it('starts on a number column → full scan (a prefix holds strings only)', () => {
+	it('falls back to a full scan for `starts` on a number column (a prefix holds strings only)', () => {
 		const plan = findAccessPlan(
 			{ conditions: [buildCondition('age', 'starts', ['1'])] },
 			SCHEMA,
@@ -209,7 +209,7 @@ describe('findAccessPlan — conditions that cannot push (full scan)', () => {
 		expect(plan).toEqual(WHOLE)
 	})
 
-	it('not → full scan (no single exact range)', () => {
+	it('falls back to a full scan for `not` (no single exact range)', () => {
 		const plan = findAccessPlan(
 			{ conditions: [buildCondition('id', 'not', ['u1'])] },
 			SCHEMA,
@@ -218,7 +218,7 @@ describe('findAccessPlan — conditions that cannot push (full scan)', () => {
 		expect(plan).toEqual(WHOLE)
 	})
 
-	it('any with an operand that is no key → full scan', () => {
+	it('falls back to a full scan for `any` with an operand that is no key', () => {
 		const plan = findAccessPlan(
 			{ conditions: [buildCondition('id', 'any', [['u1', 'u2']])] },
 			SCHEMA,
@@ -227,7 +227,7 @@ describe('findAccessPlan — conditions that cannot push (full scan)', () => {
 		expect(plan).toEqual(WHOLE)
 	})
 
-	it('absent → full scan (existence, not a range)', () => {
+	it('falls back to a full scan for `absent` (existence, not a range)', () => {
 		const plan = findAccessPlan(
 			{ conditions: [buildCondition('id', 'absent', [])] },
 			SCHEMA,
@@ -236,7 +236,7 @@ describe('findAccessPlan — conditions that cannot push (full scan)', () => {
 		expect(plan).toEqual(WHOLE)
 	})
 
-	it('a non-string/number operand → full scan (not a usable key)', () => {
+	it('falls back to a full scan for a non-string/number operand (not a usable key)', () => {
 		const plan = findAccessPlan(
 			{ conditions: [buildCondition('id', 'equals', [{ nested: true }])] },
 			SCHEMA,
@@ -245,14 +245,14 @@ describe('findAccessPlan — conditions that cannot push (full scan)', () => {
 		expect(plan).toEqual(WHOLE)
 	})
 
-	it('no conditions → full scan', () => {
+	it('falls back to a full scan when no conditions are present', () => {
 		expect(findAccessPlan({}, SCHEMA, INDEXES)).toEqual(WHOLE)
 		expect(findAccessPlan({}, SCHEMA, INDEXES)).toEqual(WHOLE)
 	})
 })
 
 describe('findAccessPlan — selection among several conditions', () => {
-	it('the FIRST qualifying condition wins', () => {
+	it('selects the first qualifying condition', () => {
 		// First condition (name) cannot push (no index); second (age) is indexed and
 		// pushable → the plan picks the age index, not the unindexed name.
 		const plan = findAccessPlan(
@@ -269,7 +269,7 @@ describe('findAccessPlan — selection among several conditions', () => {
 		expect(plan.range?.lower).toBe(18)
 	})
 
-	it('the primary key wins over a later indexed column when it comes first', () => {
+	it('prefers the primary key over a later indexed column when it comes first', () => {
 		const plan = findAccessPlan(
 			{
 				conditions: [
@@ -285,7 +285,7 @@ describe('findAccessPlan — selection among several conditions', () => {
 		expect(plan.range?.upper).toBe('u1')
 	})
 
-	it('all-AND conditions push down (the result is a subset of each)', () => {
+	it('pushes down all-AND conditions because the result is a subset of each', () => {
 		const plan = findAccessPlan(
 			{
 				conditions: [
@@ -300,7 +300,7 @@ describe('findAccessPlan — selection among several conditions', () => {
 		expect(plan.range?.lower).toBe(18)
 	})
 
-	it('ANY or-joined condition forces a full scan (a range would miss rows)', () => {
+	it('forces a full scan when any condition is or-joined (a range would miss rows)', () => {
 		// `age >= 18 OR name = 'Ada'` — narrowing on the age range would drop a row
 		// matching only `name = 'Ada'` (age < 18), so no single range is a superset.
 		const plan = findAccessPlan(
@@ -316,7 +316,7 @@ describe('findAccessPlan — selection among several conditions', () => {
 		expect(plan).toEqual(WHOLE)
 	})
 
-	it('a later or-joined condition forces a scan even if an earlier pair is AND', () => {
+	it('forces a full scan for a later or-joined condition even when an earlier pair is AND', () => {
 		const plan = findAccessPlan(
 			{
 				conditions: [
@@ -331,7 +331,7 @@ describe('findAccessPlan — selection among several conditions', () => {
 		expect(plan).toEqual(WHOLE)
 	})
 
-	it("the first condition's connector is ignored (only c2.. matter)", () => {
+	it("ignores the first condition's connector (only c2.. matter)", () => {
 		// A lone condition whose connector is 'or' still pushes — the first connector
 		// only seeds the fold, so a single-condition input is always all-AND.
 		const plan = findAccessPlan(
@@ -389,7 +389,7 @@ describe('findAccessPlan — below/to lossy-pushdown fix (an absent/null row ove
 	// A schema mirroring the audit reproduction: `age` is a NULLABLE integer with
 	// its own single-column secondary index.
 
-	it('below on a SECONDARY-indexed column never pushes (would drop absent/null rows)', () => {
+	it('never pushes `below` on a secondary-indexed column (would drop absent/null rows)', () => {
 		const plan = findAccessPlan(
 			{ conditions: [buildCondition('age', 'below', [100])] },
 			NULLABLE_SCHEMA,
@@ -398,7 +398,7 @@ describe('findAccessPlan — below/to lossy-pushdown fix (an absent/null row ove
 		expect(plan).toEqual(WHOLE)
 	})
 
-	it('to on a SECONDARY-indexed column never pushes (would drop absent/null rows)', () => {
+	it('never pushes `to` on a secondary-indexed column (would drop absent/null rows)', () => {
 		const plan = findAccessPlan(
 			{ conditions: [buildCondition('age', 'to', [100])] },
 			NULLABLE_SCHEMA,
@@ -407,7 +407,7 @@ describe('findAccessPlan — below/to lossy-pushdown fix (an absent/null row ove
 		expect(plan).toEqual(WHOLE)
 	})
 
-	it('below/to on the PRIMARY key still pushes (a primary key is never absent/null)', () => {
+	it('still pushes `below` and `to` on the primary key (a primary key is never absent/null)', () => {
 		const below = findAccessPlan(
 			{ conditions: [buildCondition('id', 'below', ['m'])] },
 			NULLABLE_SCHEMA,
@@ -424,7 +424,7 @@ describe('findAccessPlan — below/to lossy-pushdown fix (an absent/null row ove
 		expect(to.range?.upper).toBe('m')
 	})
 
-	it('equals/above/from/between on a SECONDARY-indexed column still push (a scalar lower bound excludes absent/null)', () => {
+	it('still pushes `equals`, `above`, `from`, and `between` on a secondary-indexed column (a scalar lower bound excludes absent/null)', () => {
 		expect(
 			findAccessPlan(
 				{ conditions: [buildCondition('age', 'equals', [30])] },
@@ -455,7 +455,7 @@ describe('findAccessPlan — below/to lossy-pushdown fix (an absent/null row ove
 		).toBe('age')
 	})
 
-	it('a below/to condition that cannot push is skipped in favor of a LATER qualifying condition', () => {
+	it('skips a `below` or `to` condition that cannot push in favor of a later qualifying condition', () => {
 		const plan = findAccessPlan(
 			{
 				conditions: [
@@ -541,7 +541,7 @@ describe('mapIndexedDBError / mapMigrationError', () => {
 		}
 	})
 
-	it('mapMigrationError maps UPGRADE and RECORD to MIGRATION, and defers every other code to mapIndexedDBError', () => {
+	it('`mapMigrationError` maps UPGRADE and RECORD to MIGRATION, and defers every other code to mapIndexedDBError', () => {
 		const upgrade = mapMigrationError(new IndexedDBError('UPGRADE', 'bad plan'))
 		expect(upgrade.code).toBe('MIGRATION')
 		expect(mapMigrationError(new IndexedDBError('RECORD', 'not a record')).code).toBe('MIGRATION')

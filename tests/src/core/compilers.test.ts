@@ -4,10 +4,8 @@ import {
 	captureFailure,
 	computeAggregate,
 	conformDriver,
-	CONFORMANCE_ROWS,
 	CONFORMANCE_SCHEMA,
 	createMemoryDriver,
-	extractKey,
 	isDatabaseError,
 	planMigration,
 	projectMigrationSchema,
@@ -40,6 +38,7 @@ import {
 	MIGRATION_USERS,
 	schema,
 	seedConformanceRows,
+	seedConformanceUsers,
 } from '../../setup.js'
 
 describe('planMigration', () => {
@@ -436,10 +435,7 @@ describe('readPlannedRows, readPlannedAggregate, and scanPlans', () => {
 		const memory = createMemoryDriver()
 		for (const driver of [planned, memory]) {
 			await driver.open(CONFORMANCE_SCHEMA)
-			for (const row of CONFORMANCE_ROWS) {
-				const key = extractKey(row, 'id')
-				if (key !== undefined) await driver.write('users', key, row)
-			}
+			await seedConformanceUsers(driver)
 		}
 		const input = { conditions: [buildCondition('age', 'above', [17])], limit: 2 }
 		const aggregate = { operation: 'sum' as const, column: 'age' }
@@ -455,10 +451,7 @@ describe('readPlannedRows, readPlannedAggregate, and scanPlans', () => {
 	it('reports an answer that differs from the core engine', async () => {
 		const driver = createPlannedDriver('ignored')
 		await driver.open(CONFORMANCE_SCHEMA)
-		for (const row of CONFORMANCE_ROWS) {
-			const key = extractKey(row, 'id')
-			if (key !== undefined) await driver.write('users', key, row)
-		}
+		await seedConformanceUsers(driver)
 		const findings = await collect(scanPlans(driver, 'plan'))
 		expect(findings.length).toBeGreaterThan(0)
 		expect(new Set(findings.map((finding) => finding.check))).toEqual(
@@ -471,10 +464,7 @@ describe('readPlannedRows — the read procedure Table runs', () => {
 	it('stops the residual stream at offset + limit matches, as Table.records does', async () => {
 		const recorder = new StorageRecorder(createMemoryDriver())
 		await recorder.driver.open(CONFORMANCE_SCHEMA)
-		for (const row of CONFORMANCE_ROWS) {
-			const key = extractKey(row, 'id')
-			if (key !== undefined) await recorder.driver.write('users', key, row)
-		}
+		await seedConformanceUsers(recorder.driver)
 		const input = { conditions: [buildCondition('age', 'above', [30])], limit: 1 }
 		const { value, calls } = await recorder.measure(() =>
 			readPlannedRows(recorder.driver, 'users', input),

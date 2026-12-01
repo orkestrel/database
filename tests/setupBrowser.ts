@@ -1614,6 +1614,49 @@ export const TRIPLE_INDEX_NAMES: readonly string[] = Object.freeze(
 )
 
 /**
+ * Collects rows from a `scan({ limit })` stream while updating each upcoming batch boundary row in place.
+ *
+ * @param items - The live items table
+ * @param rows - The seeded rows
+ * @param batchSize - The stream batch size
+ * @returns Every yielded row in scan order
+ */
+export async function runPagedMutationScan(
+	items: TableInterface<ItemRow>,
+	rows: readonly ItemRow[],
+	batchSize: number,
+): Promise<readonly ItemRow[]> {
+	const seen: ItemRow[] = []
+	for await (const row of items.scan({ limit: rows.length })) {
+		seen.push(row)
+		const next = seen.length - 1 + batchSize
+		if (seen.length % batchSize === 1 && next < rows.length) {
+			await items.update(buildItem(next).id, { score: -1 })
+		}
+	}
+	return seen
+}
+
+/**
+ * Collects row ids from a stream while running a one-shot mutation callback after the first yielded row.
+ *
+ * @param source - The stream to consume
+ * @param mutate - The mutation to apply once the first row arrives
+ * @returns Collected row ids in yielded order
+ */
+export async function runMutatingStream(
+	source: AsyncIterable<Row>,
+	mutate: () => Promise<unknown> | unknown,
+): Promise<readonly unknown[]> {
+	const seen: unknown[] = []
+	for await (const row of source) {
+		seen.push(row.id)
+		if (seen.length === 1) await mutate()
+	}
+	return seen
+}
+
+/**
  * Reads the index names one store of a database holds, through a connection opened and closed
  * for the read.
  *

@@ -43,49 +43,43 @@ describe('cross-backend parity — MemoryDriver vs IndexedDBDriver', () => {
 		name.clear()
 	})
 
-	for (const testCase of ROW_CASES) {
-		it(`rows match the reference engine — ${testCase.name}`, async () => {
-			const expected = await testCase.execute(memory.value.table('users'))
-			const actual = await testCase.execute(indexedDB.value.table('users'))
-			expect(testCase.ordered === true ? actual : sortById(actual)).toEqual(
-				testCase.ordered === true ? expected : sortById(expected),
-			)
-		})
-	}
+	it.for(ROW_CASES)('matches reference rows — $name', async (testCase) => {
+		const expected = await testCase.execute(memory.value.table('users'))
+		const actual = await testCase.execute(indexedDB.value.table('users'))
+		expect(testCase.ordered === true ? actual : sortById(actual)).toEqual(
+			testCase.ordered === true ? expected : sortById(expected),
+		)
+	})
 
 	// The door refuses a wrong-class read before either engine answers it, with one refusal on both.
-	for (const testCase of REFUSED_PARITY_READS) {
-		it(`refuses on both engines — ${testCase.name}`, async () => {
-			const refusal = {
-				code: 'VALIDATION',
-				context: {
-					table: 'users',
-					column: testCase.column,
-					operator: testCase.operator,
-					faults: [testCase.fault],
-				},
-			}
-			for (const users of [memory.value.table('users'), indexedDB.value.table('users')]) {
-				await expect(users.records({ conditions: [testCase.condition] })).rejects.toMatchObject(
-					refusal,
-				)
-				await expect(users.query().condition(testCase.condition).count()).rejects.toMatchObject(
-					refusal,
-				)
-			}
-		})
-	}
+	it.for(REFUSED_PARITY_READS)('refuses on both engines — $name', async (testCase) => {
+		const refusal = {
+			code: 'VALIDATION',
+			context: {
+				table: 'users',
+				column: testCase.column,
+				operator: testCase.operator,
+				faults: [testCase.fault],
+			},
+		}
+		for (const users of [memory.value.table('users'), indexedDB.value.table('users')]) {
+			await expect(users.records({ conditions: [testCase.condition] })).rejects.toMatchObject(
+				refusal,
+			)
+			await expect(users.query().condition(testCase.condition).count()).rejects.toMatchObject(
+				refusal,
+			)
+		}
+	})
 
-	for (const testCase of SCALAR_CASES) {
-		it(`scalar matches the reference engine — ${testCase.name}`, async () => {
-			const expected = await testCase.execute(memory.value.table('users'))
-			const actual = await testCase.execute(indexedDB.value.table('users'))
-			expect(actual).toBe(expected)
-		})
-	}
+	it.for(SCALAR_CASES)('matches reference scalar — $name', async (testCase) => {
+		const expected = await testCase.execute(memory.value.table('users'))
+		const actual = await testCase.execute(indexedDB.value.table('users'))
+		expect(actual).toBe(expected)
+	})
 
 	// stream() over the indexed optional `rank` column, order-insensitive.
-	it('stream matches the reference engine — rank below (with absent rows)', async () => {
+	it('streams matching rows like the reference engine — rank below (with absent rows)', async () => {
 		expect(await collectRankStreamIds(indexedDB.value.table('users'))).toEqual(
 			await collectRankStreamIds(memory.value.table('users')),
 		)

@@ -204,7 +204,7 @@ describe('compareValues', () => {
 describe('matchesCondition', () => {
 	const row = CONDITION_ROW
 
-	it('handles comparison operators', () => {
+	it('evaluates comparison operators', () => {
 		expect(matchesCondition(row, buildCondition('age', 'equals', [30]))).toBe(true)
 		expect(matchesCondition(row, buildCondition('age', 'not', [30]))).toBe(false)
 		expect(matchesCondition(row, buildCondition('age', 'above', [25]))).toBe(true)
@@ -215,7 +215,7 @@ describe('matchesCondition', () => {
 		expect(matchesCondition(row, buildCondition('age', 'between', [31, 40]))).toBe(false)
 	})
 
-	it('handles string operators', () => {
+	it('evaluates string operators', () => {
 		expect(matchesCondition(row, buildCondition('name', 'like', ['al%']))).toBe(true) // case-insensitive
 		expect(matchesCondition(row, buildCondition('name', 'glob', ['Al*']))).toBe(true)
 		expect(matchesCondition(row, buildCondition('name', 'glob', ['al*']))).toBe(false) // case-sensitive
@@ -224,7 +224,7 @@ describe('matchesCondition', () => {
 		expect(matchesCondition(row, buildCondition('age', 'like', ['%']))).toBe(false) // non-string value
 	})
 
-	it('handles membership and null operators', () => {
+	it('evaluates membership and null operators', () => {
 		expect(matchesCondition(row, buildCondition('age', 'any', [20, 30, 40]))).toBe(true)
 		expect(matchesCondition(row, buildCondition('age', 'none', [20, 40]))).toBe(true)
 		expect(matchesCondition(row, buildCondition('age', 'none', [30]))).toBe(false)
@@ -233,7 +233,7 @@ describe('matchesCondition', () => {
 		expect(matchesCondition(row, buildCondition('tag', 'present', []))).toBe(false)
 	})
 
-	it('equals/not/any/none use STRUCTURAL equality (equalsValue), not the total-order rank', () => {
+	it('applies structural equality (`equalsValue`) rather than total-order rank for `equals`, `not`, `any`, and `none`', () => {
 		const objRow = { info: { a: 1 }, list: [1, 2, 3] }
 		// A differing object is NOT equal — the old rank-based comparator ranked
 		// every non-scalar equal, matching ANY object.
@@ -259,7 +259,7 @@ describe('matchesCondition', () => {
 		)
 	})
 
-	it('equals/any use SameValueZero by using equalsValue — NaN now equals NaN', () => {
+	it('applies SameValueZero for `equals`, `any`, and `not` so NaN equals NaN', () => {
 		const nanRow = { n: Number.NaN }
 		expect(matchesCondition(nanRow, buildCondition('n', 'equals', [Number.NaN]))).toBe(true)
 		expect(matchesCondition(nanRow, buildCondition('n', 'any', [1, Number.NaN]))).toBe(true)
@@ -296,7 +296,7 @@ describe('matchesLikePattern', () => {
 		expect(matchesLikePattern('aaab', 'a+b')).toBe(false)
 	})
 
-	it('a % run behaves as a single any-run (a%%%b ≡ a%b)', () => {
+	it('treats a `%` run as a single any-run (`a%%%b` matches `a%b`)', () => {
 		expect(matchesLikePattern('axyzb', 'a%%%b')).toBe(true)
 		expect(matchesLikePattern('ab', 'a%%%b')).toBe(true)
 		expect(matchesLikePattern('axb', 'a%%%b')).toBe(true)
@@ -306,13 +306,13 @@ describe('matchesLikePattern', () => {
 		expect(matchesLikePattern('ab', 'a%%%%%%b')).toBe(matchesLikePattern('ab', 'a%b'))
 	})
 
-	it('_ runs require exactly that many chars (a__b ≠ a_b)', () => {
+	it('requires an exact character count for `_` runs (`a__b` differs from `a_b`)', () => {
 		expect(matchesLikePattern('axyb', 'a__b')).toBe(true)
 		expect(matchesLikePattern('axb', 'a__b')).toBe(false) // two chars required
 		expect(matchesLikePattern('axb', 'a_b')).toBe(true) // exactly one char
 	})
 
-	it('a wildcard char is ALWAYS a wildcard, even when the value contains it literally', () => {
+	it('treats a wildcard character as a wildcard even when the value contains it literally', () => {
 		// `any` is tested before a literal match, so a value '%' never shadows the pattern's %.
 		expect(matchesLikePattern('a%b', 'a%b')).toBe(true)
 		expect(matchesLikePattern('axb', 'a%b')).toBe(true)
@@ -339,14 +339,14 @@ describe('matchesGlobPattern', () => {
 		expect(matchesGlobPattern('a\\b', 'a\\b')).toBe(true)
 	})
 
-	it('a * run behaves as a single any-run (a***b ≡ a*b)', () => {
+	it('treats a `*` run as a single any-run (`a***b` matches `a*b`)', () => {
 		expect(matchesGlobPattern('axyzb', 'a***b')).toBe(true)
 		expect(matchesGlobPattern('ab', 'a***b')).toBe(true)
 		expect(matchesGlobPattern('axc', 'a***b')).toBe(false)
 		expect(matchesGlobPattern('axyzb', 'a******b')).toBe(matchesGlobPattern('axyzb', 'a*b'))
 	})
 
-	it('? runs require exactly that many chars (a??b ≠ a?b)', () => {
+	it('requires an exact character count for `?` runs (`a??b` differs from `a?b`)', () => {
 		expect(matchesGlobPattern('axyb', 'a??b')).toBe(true)
 		expect(matchesGlobPattern('axb', 'a??b')).toBe(false)
 		expect(matchesGlobPattern('axb', 'a?b')).toBe(true)
@@ -397,7 +397,7 @@ describe('matchesWildcardPattern — the linear, ReDoS-safe engine', () => {
 		).not.toThrow()
 	})
 
-	it('a huge any-run is fine — the matcher is LINEAR (only the length is capped, not the count)', () => {
+	it('accepts a huge any-run linearly because length is capped rather than wildcard count', () => {
 		// 1000 consecutive % (well under the length cap) behave as one any-run, fast — no
 		// wildcard-COUNT cap is needed, because the matcher never backtracks like a regex.
 		expect(matchesLikePattern('aXYZb', `a${'%'.repeat(1000)}b`)).toBe(true)

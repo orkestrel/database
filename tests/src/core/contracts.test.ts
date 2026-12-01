@@ -4,24 +4,22 @@ import { describe, expect, it } from 'vitest'
 import { OPERATOR_ARITIES } from '../../setup.js'
 
 describe('queryInputContract', () => {
-	for (const { operator, admitted, refused } of OPERATOR_ARITIES) {
-		it(`holds the arity of ${operator}`, () => {
-			for (const values of admitted) {
-				expect(
-					queryInputContract.is({
-						conditions: [{ column: 'c', operator, values, connector: 'and' }],
-					}),
-				).toBe(true)
-			}
-			for (const values of refused) {
-				expect(
-					queryInputContract.is({
-						conditions: [{ column: 'c', operator, values, connector: 'or' }],
-					}),
-				).toBe(false)
-			}
-		})
-	}
+	it.for(OPERATOR_ARITIES)('holds the arity of $operator', ({ operator, admitted, refused }) => {
+		for (const values of admitted) {
+			expect(
+				queryInputContract.is({
+					conditions: [{ column: 'c', operator, values, connector: 'and' }],
+				}),
+			).toBe(true)
+		}
+		for (const values of refused) {
+			expect(
+				queryInputContract.is({
+					conditions: [{ column: 'c', operator, values, connector: 'or' }],
+				}),
+			).toBe(false)
+		}
+	})
 
 	it('names the operator candidates when the operator is unknown', () => {
 		const admission = admitValue(queryInputContract, {
@@ -90,13 +88,14 @@ describe('queryInputContract', () => {
 })
 
 describe('queryInputContract — the column of every arm', () => {
-	for (const { operator, admitted } of OPERATOR_ARITIES) {
-		it(`admits a name and a non-empty key list under ${operator}, and refuses an empty list or a non-string key`, () => {
+	it.for(OPERATOR_ARITIES)(
+		'admits a name and a non-empty key list under $operator, and refuses an empty list or a non-string key',
+		({ operator, admitted }) => {
 			const [values = []] = admitted
 			const answers = ['age', ['profile', 'age'], [], ['profile', 1], 7].map((column) =>
 				queryInputContract.is({ conditions: [{ column, operator, values, connector: 'and' }] }),
 			)
 			expect(answers).toEqual([true, true, false, false, false])
-		})
-	}
+		},
+	)
 })
