@@ -3,7 +3,8 @@ import {
 	checkDistributionBrowser,
 	createDistributionSuite,
 } from './setupDistribution.js'
-import { BRANDED_ERROR_PROBE_SOURCE, runNodeProbe } from './setupServer.js'
+import { executeNodeProbe } from '@orkestrel/test/server'
+import { BRANDED_ERROR_PROBE_SOURCE } from './setupServer.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 const DISTRIBUTION_SUITE = createDistributionSuite()
@@ -28,7 +29,7 @@ describe('installed package consumer', () => {
 
 	it('recognizes branded errors across module formats and independent package copies [requires the registry]', (context) => {
 		const stage = DISTRIBUTION_SUITE.read(context)
-		expect(runNodeProbe(stage.consumer, 'errors.ts', BRANDED_ERROR_PROBE_SOURCE)).toBe(
+		expect(executeNodeProbe(stage.consumer, 'errors.ts', BRANDED_ERROR_PROBE_SOURCE)).toBe(
 			'branded-errors',
 		)
 	})

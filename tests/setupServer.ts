@@ -79,7 +79,6 @@ import {
 	readFileSync,
 	readdirSync,
 	statSync,
-	writeFileSync,
 	writeSync,
 } from 'node:fs'
 import { parseProjectConfig, scanDiagnostics } from '@orkestrel/probe/server'
@@ -2818,31 +2817,6 @@ for (const creator of modules) {
 }
 process.stdout.write('branded-errors\\n')
 `
-
-/**
- * Writes a TypeScript or JavaScript module into a directory, runs Node on it, and returns its trimmed stdout.
- *
- * @param directory - The working directory to write and run in
- * @param filename - Relative script filename
- * @param source - Script contents
- * @returns Trimmed standard output
- */
-export function runNodeProbe(directory: string, filename: string, source: string): string {
-	const path = join(directory, filename)
-	mkdirSync(dirname(path), { recursive: true })
-	writeFileSync(path, source, 'utf8')
-	const result = spawnSync(process.execPath, [path], {
-		cwd: directory,
-		encoding: 'utf8',
-		windowsHide: true,
-	})
-	if (result.error !== undefined) throw result.error
-	const output = `${result.stdout ?? ''}${result.stderr ?? ''}`.trim()
-	if (result.status !== 0) {
-		throw new Error(`Node probe '${filename}' exited with ${String(result.status)}: ${output}`)
-	}
-	return output
-}
 
 /** Names the lifecycle states covered by `tests/fixtures/matrices/database.md`. */
 export type DatabaseMatrixState = 'idle' | 'open' | 'failed' | 'closed'

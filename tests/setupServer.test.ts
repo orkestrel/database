@@ -2,8 +2,7 @@ import { basename, dirname, join, posix } from 'node:path'
 import { createJSONDriver, createSQLiteDriver } from '@src/server'
 import { createMemoryDriver, CONFORMANCE_ROWS } from '@src/core'
 import { describe, expect, it } from 'vitest'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, readFileSync } from 'node:fs'
 import { captureError, createTeardown, requireValue } from '@orkestrel/test'
 import { createSQLiteDatabase } from '@orkestrel/sqlite'
 import { buildCondition, tableSchemas } from './setup.js'
@@ -79,7 +78,6 @@ import {
 	resolveModuleFile,
 	runCursorMatrixSubject,
 	runDatabaseMatrixSubject,
-	runNodeProbe,
 	scanModuleSource,
 	SECOND_FENCE,
 	shapeEntrySymbols,
@@ -1243,14 +1241,8 @@ describe('paging, explain, matrix, fallback, lock, nested, and bench fixtures', 
 	})
 })
 
-describe('runNodeProbe', () => {
-	it('executes a Node probe script without modifying source', async () => {
-		const dir = mkdtempSync(join(tmpdir(), 'database-probe-'))
-		try {
-			expect(runNodeProbe(dir, 'probe.mjs', 'console.log("ok")').trim()).toBe('ok')
-		} finally {
-			rmSync(dir, { recursive: true, force: true })
-		}
+describe('FallbackSQLiteDriver and PartialFallbackSQLiteDriver', () => {
+	it('opens, writes, and reads records with fallback SQLite drivers', async () => {
 		expect(CONFORMANCE_ROWS.length).toBeGreaterThan(0)
 		expect(tableSchemas('users')).toHaveLength(1)
 
