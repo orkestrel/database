@@ -1,4 +1,4 @@
-import { captureFailure, createMemoryDriver, StorageRecorder, tallyCalls } from '@src/core'
+import { captureFailure, createInMemoryDriver, StorageRecorder, tallyCalls } from '@src/core'
 import { captureError, collect } from '@orkestrel/test'
 import { beforeAll, describe, expect, it } from 'vitest'
 import type { Users } from '../../setup.js'
@@ -215,7 +215,7 @@ describe('Query — a predicate read holds only its answer', () => {
 	})
 
 	it('finds the first predicate match without an order, reading no row past it', async () => {
-		const recorder = new StorageRecorder(createMemoryDriver())
+		const recorder = new StorageRecorder(createInMemoryDriver())
 		const users = await seeded(recorder.driver)
 		const { value, calls } = await recorder.measure(() =>
 			users

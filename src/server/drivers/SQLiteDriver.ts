@@ -104,7 +104,7 @@ import { METADATA_TABLE } from '../constants.js'
  * callback when one exists (the core's versioned reconcile path wraps migrate +
  * stamp in one native transaction, and node:sqlite rejects a nested `BEGIN`), or
  * inside its own `BEGIN IMMEDIATE` transaction otherwise — a mid-plan failure rolls
- * back atomically either way, an improvement over the non-atomic `MemoryDriver`
+ * back atomically either way, an improvement over the non-atomic `InMemoryDriver`
  * / `JSONDriver` migrate; a step referencing an undeclared table throws
  * `DatabaseError` `MIGRATION` before any DDL for that step runs. A list write or insert runs
  * one prepared statement per row as one commit: one transaction outside a scope, one savepoint

@@ -1,6 +1,6 @@
 import type { DatabaseInterface, DatabaseOptions, DriverInterface, TableMap } from './types.js'
 import { Database } from './Database.js'
-import { MemoryDriver } from './drivers/MemoryDriver.js'
+import { InMemoryDriver } from './drivers/InMemoryDriver.js'
 
 /**
  * Creates a database over a driver and a declared `tables` schema.
@@ -19,11 +19,11 @@ import { MemoryDriver } from './drivers/MemoryDriver.js'
  *
  * @example Create a database
  * ```ts
- * import { createDatabase, createMemoryDriver } from '@orkestrel/database'
+ * import { createDatabase, createInMemoryDriver } from '@orkestrel/database'
  * import { integerShape, stringShape } from '@orkestrel/contract'
  *
  * const db = createDatabase({
- * 	driver: createMemoryDriver(), // any DriverInterface — a persistent backend swaps in, same API
+ * 	driver: createInMemoryDriver(), // any DriverInterface — a persistent backend swaps in, same API
  * 	tables: {
  * 		users: { id: stringShape(), name: stringShape(), age: integerShape() },
  * 		posts: { slug: stringShape(), title: stringShape() },
@@ -57,6 +57,6 @@ export function createDatabase<const T extends TableMap>(
  *
  * @returns A fresh in-memory driver
  */
-export function createMemoryDriver(): DriverInterface {
-	return new MemoryDriver()
+export function createInMemoryDriver(): DriverInterface {
+	return new InMemoryDriver()
 }

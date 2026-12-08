@@ -1,12 +1,12 @@
 import type { TableSchema } from '@src/core'
 import { captureError, createRecorder } from '@orkestrel/test'
-import { captureFailure, createMemoryDriver, isDatabaseError } from '@src/core'
+import { captureFailure, createInMemoryDriver, isDatabaseError } from '@src/core'
 import { describe, expect, it } from 'vitest'
 import { DatabaseContext } from '../../../src/core/DatabaseContext.js'
 import { TransactionScope } from '../../../src/core/TransactionScope.js'
 import {
 	contextFor,
-	createMemoryAdapter,
+	createInMemoryAdapter,
 	succeeding,
 	failing,
 	DatabaseSwitch,
@@ -63,7 +63,7 @@ describe('lifecycle', () => {
 	it('reports idle, then open, then closed, and emits each transition once', async () => {
 		const opened = createRecorder<readonly []>()
 		const closed = createRecorder<readonly []>()
-		const context = new DatabaseContext({ driver: createMemoryDriver(), tables: {} })
+		const context = new DatabaseContext({ driver: createInMemoryDriver(), tables: {} })
 		context.emitter.on('open', opened.handler)
 		context.emitter.on('close', closed.handler)
 		expect(context.status).toBe('idle')
@@ -80,7 +80,7 @@ describe('lifecycle', () => {
 	it('destroys its emitter on close, so a listener registered before close receives nothing after it', async () => {
 		const closed = createRecorder<readonly []>()
 		const committed = createRecorder<readonly []>()
-		const context = new DatabaseContext({ driver: createMemoryDriver(), tables: {} })
+		const context = new DatabaseContext({ driver: createInMemoryDriver(), tables: {} })
 		context.emitter.on('close', closed.handler)
 		context.emitter.on('commit', committed.handler)
 		await context.open()
@@ -96,7 +96,7 @@ describe('lifecycle', () => {
 		const gate = Promise.withResolvers<void>()
 		const failure = new Error('open refused')
 		const context = new DatabaseContext({
-			driver: createMemoryAdapter(createMemoryDriver(), {
+			driver: createInMemoryAdapter(createInMemoryDriver(), {
 				open: async () => {
 					await gate.promise
 					throw failure
@@ -116,7 +116,9 @@ describe('lifecycle', () => {
 		const failure = new Error('close refused')
 		const committed = createRecorder<readonly []>()
 		const context = new DatabaseContext({
-			driver: createMemoryAdapter(createMemoryDriver(), { close: () => Promise.reject(failure) }),
+			driver: createInMemoryAdapter(createInMemoryDriver(), {
+				close: () => Promise.reject(failure),
+			}),
 			tables: {},
 		})
 		context.emitter.on('commit', committed.handler)
@@ -137,7 +139,7 @@ describe('lifecycle', () => {
 
 	it('names the configured database and exposes its driver and error handler', () => {
 		const errors = createRecorder<readonly [error: unknown, event: string]>()
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		const context = new DatabaseContext({
 			driver,
 			tables: {},
@@ -224,7 +226,7 @@ describe('transaction', () => {
 	})
 
 	it('restores the rows a failed scope wrote', async () => {
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		const context = new DatabaseContext({ driver, tables: {} })
 		context.register(tableSchemas('users'))
 		await context.open()

@@ -19,7 +19,7 @@ import {
 	checkAbort,
 	compareOrderKeys,
 	compareValues,
-	createMemoryDriver,
+	createInMemoryDriver,
 	equalsValue,
 	extractKey,
 	extractOrderKeys,
@@ -1059,7 +1059,7 @@ describe('extractOrderKeys and compareOrderKeys', () => {
 describe('planRead', () => {
 	it('normalizes the read and leaves it whole as residual for a storage without plan', () => {
 		expect(
-			planRead(createMemoryDriver(), 'users', { conditions: [], order: [], limit: 2 }),
+			planRead(createInMemoryDriver(), 'users', { conditions: [], order: [], limit: 2 }),
 		).toEqual({ native: {}, residual: { limit: 2 } })
 	})
 
@@ -1417,7 +1417,7 @@ describe('tallyCalls', () => {
 
 describe('streamRecordedRows', () => {
 	it('counts the rows a consumer pulls when it stops early, and every row at the end', async () => {
-		const memory = createMemoryDriver()
+		const memory = createInMemoryDriver()
 		await memory.open(tableSchemas('users'))
 		await memory.write('users', ['a', 'b'], [{ id: 'a' }, { id: 'b' }])
 		const early = new StreamPage(0)

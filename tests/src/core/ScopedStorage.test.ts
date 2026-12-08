@@ -1,10 +1,10 @@
-import { createMemoryDriver, DatabaseError, ScopedStorage } from '@src/core'
+import { createInMemoryDriver, DatabaseError, ScopedStorage } from '@src/core'
 import { isFunction } from '@orkestrel/contract'
 import { captureError, collect, requireValue } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
 import {
 	createCompleteDriver,
-	createMemoryAdapter,
+	createInMemoryAdapter,
 	DatabaseSwitch,
 	tableSchemas,
 } from '../../setup.js'
@@ -15,7 +15,7 @@ import {
 
 describe('ScopedStorage', () => {
 	it('forwards the single and list forms of each keyed member while the guard passes', async () => {
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		await driver.open(tableSchemas('users'))
 		const scoped = new ScopedStorage(driver, () => {})
 		await scoped.write('users', ['u1', 'u2'], [{ id: 'u1' }, { id: 'u2' }])
@@ -30,7 +30,7 @@ describe('ScopedStorage', () => {
 	})
 
 	it('refuses every member after the guard throws, and changes no row', async () => {
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		await driver.open(tableSchemas('users'))
 		await driver.write('users', 'u1', { id: 'u1' })
 		const settled = new DatabaseSwitch()
@@ -50,7 +50,7 @@ describe('ScopedStorage', () => {
 	})
 
 	it('refuses the scan advance after the scope settles mid-iteration', async () => {
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		await driver.open(tableSchemas('users'))
 		await driver.write('users', ['u1', 'u2'], [{ id: 'u1' }, { id: 'u2' }])
 		const settled = new DatabaseSwitch()
@@ -103,7 +103,7 @@ describe('ScopedStorage — optional members', () => {
 	})
 
 	it('declares no optional member over a source that declares none', () => {
-		const scoped = new ScopedStorage(createMemoryAdapter(createMemoryDriver()), () => {})
+		const scoped = new ScopedStorage(createInMemoryAdapter(createInMemoryDriver()), () => {})
 		expect([
 			scoped.plan,
 			scoped.records,
@@ -115,8 +115,8 @@ describe('ScopedStorage — optional members', () => {
 		]).toEqual(Array.from({ length: 7 }, () => undefined))
 	})
 
-	it('declares over a MemoryDriver only the optional members it declares', () => {
-		const scoped = new ScopedStorage(createMemoryDriver(), () => {})
+	it('declares over a InMemoryDriver only the optional members it declares', () => {
+		const scoped = new ScopedStorage(createInMemoryDriver(), () => {})
 		expect([scoped.plan, scoped.records, scoped.stream, scoped.aggregate]).toEqual(
 			Array.from({ length: 4 }, () => undefined),
 		)

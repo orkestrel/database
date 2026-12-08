@@ -1,11 +1,11 @@
 import type { QueryInput } from '@src/core'
 import { integerShape, stringShape } from '@orkestrel/contract'
 import { collect } from '@orkestrel/test'
-import { createDatabase, createMemoryDriver, StorageRecorder, tallyCalls } from '@src/core'
+import { createDatabase, createInMemoryDriver, StorageRecorder, tallyCalls } from '@src/core'
 import { describe, expect, it } from 'vitest'
 import {
 	createCompleteDriver,
-	createMemoryAdapter,
+	createInMemoryAdapter,
 	createPlannedDriver,
 	emptyRows,
 	streamThenFail,
@@ -17,7 +17,7 @@ import {
 
 describe('StorageRecorder', () => {
 	it('records the rows each member returns, unscoped, and declares only the source members', async () => {
-		const recorder = new StorageRecorder(createMemoryDriver())
+		const recorder = new StorageRecorder(createInMemoryDriver())
 		await recorder.driver.open(tableSchemas('users'))
 		await recorder.driver.write('users', 'a', { id: 'a' })
 		await recorder.driver.write('users', 'b', { id: 'b' })
@@ -81,7 +81,7 @@ describe('StorageRecorder', () => {
 	})
 
 	it('records a call its source rejects as invoked, and hands out a copy of its log', async () => {
-		const recorder = new StorageRecorder(createMemoryDriver())
+		const recorder = new StorageRecorder(createInMemoryDriver())
 		await recorder.driver.open(tableSchemas('users'))
 		await recorder.driver.insert('users', 'a', { id: 'a' })
 		await expect(recorder.driver.insert('users', 'a', { id: 'a' })).rejects.toMatchObject({
@@ -125,9 +125,9 @@ describe('StorageRecorder', () => {
 	})
 
 	it('counts the rows a stream yielded before its source threw', async () => {
-		const memory = createMemoryDriver()
+		const memory = createInMemoryDriver()
 		const recorder = new StorageRecorder(
-			createMemoryAdapter(memory, {
+			createInMemoryAdapter(memory, {
 				plan: (_table, input) => ({ native: input, residual: {} }),
 				records: () => Promise.resolve([]),
 				stream: () => streamThenFail([{ id: 'a' }, { id: 'b' }], 'stream failed'),

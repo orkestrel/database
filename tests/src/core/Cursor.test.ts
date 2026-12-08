@@ -1,7 +1,7 @@
 import type { Row } from '@src/core'
 import { isString } from '@orkestrel/contract'
 import type { CursorUsers as Users, UserCursor } from '../../setup.js'
-import { createMemoryDriver } from '@src/core'
+import { createInMemoryDriver } from '@src/core'
 import { requireValue } from '@orkestrel/test'
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { Cursor } from '../../../src/core/Cursor.js'
@@ -319,7 +319,7 @@ describe('Cursor — transaction continuations', () => {
 	})
 
 	it('drains one unawaited update through persistence and the normalized reread', async () => {
-		const memory = createMemoryDriver()
+		const memory = createInMemoryDriver()
 		const entered = Promise.withResolvers<void>()
 		const release = Promise.withResolvers<void>()
 		const blocking = new DatabaseSwitch()

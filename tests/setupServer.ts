@@ -1,6 +1,6 @@
 import type { ColumnSchema, CursorInterface } from '@src/core'
 import type { DatabaseInterface, IndexMap, RowOf, TableInterface } from '@src/core'
-import { createDatabase, createMemoryDriver, isDatabaseError, StorageRecorder } from '@src/core'
+import { createDatabase, createInMemoryDriver, isDatabaseError, StorageRecorder } from '@src/core'
 import type {
 	Matrix,
 	MatrixCase,
@@ -1264,7 +1264,7 @@ export const INDEXES: IndexMap = { users: [['age'], ['name'], ['rank']] }
 
 export function memoryDatabase(): DatabaseInterface<{ readonly users: typeof USERS }> {
 	return createDatabase({
-		driver: createMemoryDriver(),
+		driver: createInMemoryDriver(),
 		tables: { users: USERS },
 		indexes: INDEXES,
 	})
@@ -2212,7 +2212,7 @@ export async function createMatrixTables(
 	const shape = optional ? optionalShape(flagged) : flagged
 	const tables: { readonly cells: ColumnMap } = { cells: { id: stringShape(), value: shape } }
 	const sqlite = createDatabase({ driver: createSQLiteDriver({ path: ':memory:' }), tables })
-	const memory = createDatabase({ driver: createMemoryDriver(), tables })
+	const memory = createDatabase({ driver: createInMemoryDriver(), tables })
 	const values: ReadonlyArray<string | number | boolean> = MATRIX_VALUES[storage]
 	const rows = [
 		...values.map((value, index) => ({ id: 'v' + String(index), value })),
@@ -2676,7 +2676,7 @@ export async function createNestedTables(): Promise<{
 }> {
 	const driver = createSQLiteDriver({ path: ':memory:' })
 	const sqlite = createDatabase({ driver, tables: NESTED_TABLES })
-	const memory = createDatabase({ driver: createMemoryDriver(), tables: NESTED_TABLES })
+	const memory = createDatabase({ driver: createInMemoryDriver(), tables: NESTED_TABLES })
 	for (const database of [sqlite, memory]) await database.table('docs').set(NESTED_ROWS)
 	return { driver, sqlite, memory }
 }
@@ -2995,7 +2995,7 @@ function createDriverAtPath(kind: 'json' | 'sqlite', path: string): DriverInterf
 
 function createMatrixDriverHandle(kind: DatabaseMatrixDriver): MatrixDriverHandle {
 	if (kind === 'memory') {
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		return {
 			driver,
 			async seedMismatchVersion(): Promise<void> {
@@ -3139,7 +3139,7 @@ async function observeDatabaseState(
 }
 
 /**
- * Executes one real `(from, event, driver, kind)` combination against `MemoryDriver`, `JSONDriver`,
+ * Executes one real `(from, event, driver, kind)` combination against `InMemoryDriver`, `JSONDriver`,
  * or `SQLiteDriver` and returns its observed {@link MatrixCase}.
  *
  * @param from - Arranged initial lifecycle state
@@ -3171,7 +3171,7 @@ export async function runDatabaseMatrixSubject(
 }
 
 /**
- * Executes every `(from, event, driver, kind)` combination over real `MemoryDriver`, `JSONDriver`,
+ * Executes every `(from, event, driver, kind)` combination over real `InMemoryDriver`, `JSONDriver`,
  * and `SQLiteDriver` `Database` instances.
  *
  * @returns All observed {@link MatrixCase} records (`144` total)
@@ -3257,7 +3257,7 @@ export async function runCursorMatrixSubject(
 	more: CursorMatrixMore,
 ): Promise<MatrixCase> {
 	const db = createDatabase({
-		driver: createMemoryDriver(),
+		driver: createInMemoryDriver(),
 		tables: { items: MATRIX_CURSOR_COLUMNS },
 	})
 	try {
@@ -3479,7 +3479,7 @@ const DATABASE_SCENARIO_SPECS: readonly DatabaseScenarioSpec[] = Object.freeze([
 
 /**
  * Executes the representative `Database` lifecycle {@link StateScenario} suite through `executeScenarios`
- * on a real driver backend (`MemoryDriver`, `JSONDriver`, or `SQLiteDriver`).
+ * on a real driver backend (`InMemoryDriver`, `JSONDriver`, or `SQLiteDriver`).
  *
  * @param driver - The storage driver backend to exercise
  */

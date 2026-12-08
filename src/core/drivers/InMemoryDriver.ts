@@ -44,7 +44,7 @@ import { projectMigrationSchema } from '../compilers.js'
  * than leaking Map insertion order. A persistent backend (IndexedDB, SQLite)
  * implements the same required methods over real storage.
  */
-export class MemoryDriver implements DriverInterface {
+export class InMemoryDriver implements DriverInterface {
 	readonly #tables = new Map<string, Map<Key, Row>>()
 	// Each store's keys in key order, kept until a write, delete, or clear changes its key set.
 	readonly #orders = new WeakMap<Map<Key, Row>, readonly Key[]>()

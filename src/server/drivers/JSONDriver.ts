@@ -13,7 +13,7 @@ import {
 	applyKeys,
 	DatabaseError,
 	DriverIterator,
-	MemoryDriver,
+	InMemoryDriver,
 	checkAbort,
 	cloneDriverMetadata,
 	cloneMigrationInput,
@@ -34,11 +34,11 @@ import { matchesAbsentPath } from '../helpers.js'
 
 /**
  * Implements a persistent {@link DriverInterface} backed by a single JSON file — the
- * reference {@link MemoryDriver} plus file load / flush.
+ * reference {@link InMemoryDriver} plus file load / flush.
  *
  * @remarks
  * A decorator, not a reimplementation: storage primitives delegate to an inner
- * {@link MemoryDriver}, while this layer owns persistence, writer ordering,
+ * {@link InMemoryDriver}, while this layer owns persistence, writer ordering,
  * and isolated transactions. `open` loads the file into memory; every mutation (`write` /
  * `insert` / `delete` / `clear`, a list included) records its prior rows in a
  * {@link StorageJournal}, applies to memory, and flushes the whole store back once; a failed
@@ -69,7 +69,7 @@ import { matchesAbsentPath } from '../helpers.js'
  */
 export class JSONDriver implements DriverInterface {
 	readonly #path: string
-	#memory = new MemoryDriver()
+	#memory = new InMemoryDriver()
 	#identities = new Map<string, object>()
 	#schema: readonly TableSchema[] = []
 	#metadata: DriverMetadata | undefined
@@ -264,7 +264,7 @@ export class JSONDriver implements DriverInterface {
 				count: unknown,
 			})
 		}
-		const memory = new MemoryDriver()
+		const memory = new InMemoryDriver()
 		await memory.open(schema)
 		await this.#hydrate(memory, schema, tables)
 		if (stored !== undefined) await memory.stamp(stored)
@@ -288,7 +288,7 @@ export class JSONDriver implements DriverInterface {
 	}
 
 	async #apply(
-		memory: MemoryDriver,
+		memory: InMemoryDriver,
 		current: readonly TableSchema[],
 		input: MigrationInput,
 	): Promise<readonly TableSchema[]> {
@@ -329,8 +329,8 @@ export class JSONDriver implements DriverInterface {
 		}
 	}
 
-	async #clone(): Promise<MemoryDriver> {
-		const candidate = new MemoryDriver()
+	async #clone(): Promise<InMemoryDriver> {
+		const candidate = new InMemoryDriver()
 		await candidate.open(this.#schema)
 		for (const table of this.#schema) {
 			for await (const row of this.#memory.scan(table.name)) {
@@ -386,7 +386,7 @@ export class JSONDriver implements DriverInterface {
 		await memory.stamp(owned)
 	}
 
-	#requireCandidate(token: JSONTransaction): MemoryDriver {
+	#requireCandidate(token: JSONTransaction): InMemoryDriver {
 		if (!this.#transactions.has(token)) {
 			throw new DatabaseError('CONFLICT', 'Transaction scope has settled')
 		}
@@ -496,7 +496,7 @@ export class JSONDriver implements DriverInterface {
 	// Validate and hydrate only into the local candidate memory. The caller
 	// publishes that candidate after every selected table and row succeeds.
 	async #hydrate(
-		memory: MemoryDriver,
+		memory: InMemoryDriver,
 		schema: readonly TableSchema[],
 		tables: Readonly<Record<string, unknown>>,
 	): Promise<void> {

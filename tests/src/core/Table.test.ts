@@ -5,7 +5,7 @@ import {
 	applyQuery,
 	captureFailure,
 	createDatabase,
-	createMemoryDriver,
+	createInMemoryDriver,
 	isDatabaseError,
 	queryInputContract,
 	tallyCalls,
@@ -31,7 +31,7 @@ import { describe, expect, it } from 'vitest'
 import {
 	buildUserRows,
 	createConstrainedUsersDatabase,
-	createMemoryAdapter,
+	createInMemoryAdapter,
 	createRewritingDriver,
 	seeded,
 	createRecordedUsers,
@@ -84,7 +84,7 @@ describe('Table — identity', () => {
 
 	it('reports a custom primary-key column from the primary option', async () => {
 		const db = createDatabase({
-			driver: createMemoryDriver(),
+			driver: createInMemoryDriver(),
 			tables: { posts: { slug: stringShape(), title: stringShape() } },
 			primary: { posts: 'slug' },
 		})
@@ -98,9 +98,9 @@ describe('Table — identity', () => {
 describe('Table — keyed CRUD (single)', () => {
 	it('rejects ABORTED when the signal fires while the write waits on the lazy open', async () => {
 		const gate = Promise.withResolvers<void>()
-		const memory = createMemoryDriver()
+		const memory = createInMemoryDriver()
 		const db = createDatabase({
-			driver: createMemoryAdapter(memory, {
+			driver: createInMemoryAdapter(memory, {
 				open: async (tables) => {
 					await gate.promise
 					await memory.open(tables)
@@ -199,7 +199,7 @@ describe('Table — keyed CRUD (single)', () => {
 
 	it('generates distinct global UUIDs for keyless rows and stores each primary', async () => {
 		const db = createDatabase({
-			driver: createMemoryDriver(),
+			driver: createInMemoryDriver(),
 			tables: { events: { id: optionalShape(stringShape()), kind: stringShape() } },
 		})
 		const events = db.table('events')
@@ -216,7 +216,7 @@ describe('Table — keyed CRUD (single)', () => {
 	it('uses the configured generator as the authoritative override', async () => {
 		const n = new DatabaseCounter()
 		const db = createDatabase({
-			driver: createMemoryDriver(),
+			driver: createInMemoryDriver(),
 			tables: { events: { id: optionalShape(stringShape()), kind: stringShape() } },
 			generator: () => `k${n.next()}`,
 		})
@@ -229,7 +229,7 @@ describe('Table — keyed CRUD (single)', () => {
 	it('keeps an explicit primary without invoking the configured generator', async () => {
 		const count = new DatabaseCounter()
 		const db = createDatabase({
-			driver: createMemoryDriver(),
+			driver: createInMemoryDriver(),
 			tables: {
 				events: { id: optionalShape(nullableShape(stringShape())), kind: stringShape() },
 			},
@@ -248,7 +248,7 @@ describe('Table — keyed CRUD (single)', () => {
 
 	it('uses a custom generator for a numeric primary', async () => {
 		const db = createDatabase({
-			driver: createMemoryDriver(),
+			driver: createInMemoryDriver(),
 			tables: { events: { id: optionalShape(integerShape()), kind: stringShape() } },
 			generator: () => 42,
 		})
@@ -259,7 +259,7 @@ describe('Table — keyed CRUD (single)', () => {
 
 	it('rejects an invalid custom result without writing or emitting', async () => {
 		const db = createDatabase({
-			driver: createMemoryDriver(),
+			driver: createInMemoryDriver(),
 			tables: { events: { id: optionalShape(integerShape()), kind: stringShape() } },
 			generator: () => Number.NaN,
 		})
@@ -273,7 +273,7 @@ describe('Table — keyed CRUD (single)', () => {
 	it('wraps a thrown generator with exact primary context and no write or event', async () => {
 		const cause = new Error('generator failed')
 		const db = createDatabase({
-			driver: createMemoryDriver(),
+			driver: createInMemoryDriver(),
 			tables: { events: { id: optionalShape(stringShape()), kind: stringShape() } },
 			generator: () => {
 				throw cause
@@ -292,7 +292,7 @@ describe('Table — keyed CRUD (single)', () => {
 	it('rejects a constant-generator add collision without retrying or falling back', async () => {
 		const count = new DatabaseCounter()
 		const db = createDatabase({
-			driver: createMemoryDriver(),
+			driver: createInMemoryDriver(),
 			tables: { events: { id: optionalShape(stringShape()), kind: stringShape() } },
 			generator: () => {
 				count.next()
@@ -526,11 +526,11 @@ describe('Table — batch write abort signal (`.claude/rules/patterns.md` § Bat
 	})
 
 	it('rejects promptly when readiness synchronously aborts before listener registration', async () => {
-		const memory = createMemoryDriver()
+		const memory = createInMemoryDriver()
 		const controller = new AbortController()
 		const release = Promise.withResolvers<void>()
 		const reason = new Error('open aborted the caller')
-		const driver = createMemoryAdapter(memory, {
+		const driver = createInMemoryAdapter(memory, {
 			async open(schema) {
 				controller.abort(reason)
 				await release.promise
@@ -572,7 +572,7 @@ describe('Table — batch write abort signal (`.claude/rules/patterns.md` § Bat
 describe('Table — coercion and validation', () => {
 	it('coerces a coercible row through the contract on write', async () => {
 		const db = createDatabase({
-			driver: createMemoryDriver(),
+			driver: createInMemoryDriver(),
 			tables: { users: { id: stringShape(), name: stringShape(), age: integerShape() } },
 		})
 		const users = db.table('users')
@@ -725,7 +725,7 @@ describe('Table — coercion and validation', () => {
 		'refuses a declared optional column written as undefined on %s',
 		async (method) => {
 			const db: DatabaseInterface = createDatabase({
-				driver: createMemoryDriver(),
+				driver: createInMemoryDriver(),
 				tables: { notes: { id: stringShape(), note: stringShape() } },
 			})
 			const notes = db.table('notes')
@@ -744,7 +744,7 @@ describe('Table — coercion and validation', () => {
 
 	it('generates a key for a row whose primary is undefined', async () => {
 		const db: DatabaseInterface = createDatabase({
-			driver: createMemoryDriver(),
+			driver: createInMemoryDriver(),
 			tables: { notes: { id: optionalShape(stringShape()), note: stringShape() } },
 		})
 		const notes = db.table('notes')
@@ -768,7 +768,7 @@ describe('Table — coercion and validation', () => {
 	it('refuses a mistyped row of a table named with FAULT_TEXT_LIMIT characters', async () => {
 		const name = 'n'.repeat(FAULT_TEXT_LIMIT)
 		const db: DatabaseInterface = createDatabase({
-			driver: createMemoryDriver(),
+			driver: createInMemoryDriver(),
 			tables: { [name]: { id: stringShape(), age: integerShape() } },
 		})
 		const error = await db
@@ -781,7 +781,7 @@ describe('Table — coercion and validation', () => {
 	})
 
 	it('raises DRIVER naming one fault for a stored row with a repairable leaf', async () => {
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		const db = createDatabase({
 			driver,
 			tables: { users: { id: stringShape(), age: integerShape() } },
@@ -798,7 +798,7 @@ describe('Table — coercion and validation', () => {
 
 	it('admits any nested JSON inside a raw column through insert and update', async () => {
 		const db = createDatabase({
-			driver: createMemoryDriver(),
+			driver: createInMemoryDriver(),
 			tables: { memos: { id: stringShape(), snapshot: rawShape({}) } },
 		})
 		const memos = db.table('memos')
@@ -815,7 +815,7 @@ describe('Table — coercion and validation', () => {
 
 	it('refuses an undeclared top-level column beside a raw column', async () => {
 		const db = createDatabase({
-			driver: createMemoryDriver(),
+			driver: createInMemoryDriver(),
 			tables: { memos: { id: stringShape(), snapshot: rawShape({}) } },
 		})
 		const memos = db.table('memos')
@@ -846,7 +846,7 @@ describe('Table — coercion and validation', () => {
 })
 
 describe('Table — records / count / aggregate (engine path)', () => {
-	// A plain MemoryDriver has no native hooks, so these all exercise the core
+	// A plain InMemoryDriver has no native hooks, so these all exercise the core
 	// engine running over `scan` (applyQuery / matchesQuery / computeAggregate).
 	it('records honors conditions, order, and paging through the engine', async () => {
 		const users = await createSeededUsersTable()
@@ -920,7 +920,7 @@ describe('Table — records / count / aggregate (engine path)', () => {
 	})
 
 	it('raises DRIVER for a returned stored row that fails the contract, and counts it', async () => {
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		const db = createDatabase({
 			driver,
 			tables: {
@@ -1055,8 +1055,8 @@ describe('Table — scan (lazy streaming)', () => {
 
 	it('streams the native side of a plan and runs only the residual', async () => {
 		const streamCalls: QueryInput[] = []
-		const memory = createMemoryDriver()
-		const driver = createMemoryAdapter(memory, {
+		const memory = createInMemoryDriver()
+		const driver = createInMemoryAdapter(memory, {
 			plan(_table, input) {
 				const [first, ...rest] = input.conditions ?? []
 				return {
@@ -1094,7 +1094,7 @@ describe('Table — scan (lazy streaming)', () => {
 describe('Table — query / cursor accessors', () => {
 	it('returns a fluent QueryInterface bound to the table from query', async () => {
 		const db = createDatabase({
-			driver: createMemoryDriver(),
+			driver: createInMemoryDriver(),
 			tables: {
 				users: { id: stringShape(), name: stringShape(), role: literalShape(['admin', 'member']) },
 			},
@@ -1132,7 +1132,7 @@ describe('Table — query / cursor accessors', () => {
 // ── Native ↔ engine dispatch (folded in from the former nativeHooks.test.ts) ──
 //
 // When a driver implements the optional `records` / `aggregate` hooks,
-// `Table` PREFERS them over the scan engine; with a plain `createMemoryDriver` it
+// `Table` PREFERS them over the scan engine; with a plain `createInMemoryDriver` it
 // FALLS BACK to the engine. `createRecordingDriver` (tests/setup.ts) is a real
 // Memory-backed driver that stores rows yet short-circuits the two
 // hooks to recognizable sentinels and records what it was handed.
@@ -1221,7 +1221,7 @@ describe('Table — native hook dispatch', () => {
 	})
 
 	it('falls back to the engine when the driver has no hooks', async () => {
-		const users = createDatabase({ driver: createMemoryDriver(), tables: HOOK_TABLES }).table(
+		const users = createDatabase({ driver: createInMemoryDriver(), tables: HOOK_TABLES }).table(
 			'users',
 		)
 		await users.set([
@@ -1375,7 +1375,7 @@ describe('Table — emitter (push observation surface)', () => {
 	it('routes root, imported, and transaction table listener throws to the shared handler', async () => {
 		const errors = createRecorder<readonly [error: unknown, event: string]>()
 		const db = createDatabase({
-			driver: createMemoryDriver(),
+			driver: createInMemoryDriver(),
 			tables: { users: { id: stringShape(), name: stringShape() } },
 			error: errors.handler,
 		})
@@ -1413,7 +1413,7 @@ describe('Table — emitter (push observation surface)', () => {
 		const root = createRecorder<[key: Key]>()
 		const scoped = createRecorder<[key: Key]>()
 		const db = createDatabase({
-			driver: createMemoryDriver(),
+			driver: createInMemoryDriver(),
 			tables: { users: { id: stringShape(), name: stringShape() } },
 		})
 		const users = db.table('users', { on: { write: root.handler, remove: root.handler } })
@@ -1432,7 +1432,7 @@ describe('Table — emitter (push observation surface)', () => {
 	it('runs no operation after the database closes, so a hook registered before close receives nothing after it', async () => {
 		const writes = createRecorder<[key: Key]>()
 		const db = createDatabase({
-			driver: createMemoryDriver(),
+			driver: createInMemoryDriver(),
 			tables: { users: { id: stringShape(), name: stringShape() } },
 		})
 		const users = db.table('users', { on: { write: writes.handler } })
@@ -1448,7 +1448,7 @@ describe('Table — emitter (push observation surface)', () => {
 		const own = createRecorder<readonly [error: unknown, event: string]>()
 		const failure = new Error('write listener failed')
 		const db = createDatabase({
-			driver: createMemoryDriver(),
+			driver: createInMemoryDriver(),
 			tables: { users: { id: stringShape(), name: stringShape() } },
 			error: shared.handler,
 		})
@@ -1560,9 +1560,9 @@ describe('Table — the query door', () => {
 
 	it('admits one copy of an aggregate and computes from it, whatever the caller changes afterward', async () => {
 		const gate = new ScanGate()
-		const memory = createMemoryDriver()
+		const memory = createInMemoryDriver()
 		const ledger = createDatabase({
-			driver: createMemoryAdapter(memory, { scan: (name) => gate.scan(memory.scan(name)) }),
+			driver: createInMemoryAdapter(memory, { scan: (name) => gate.scan(memory.scan(name)) }),
 			tables: { ledger: { id: stringShape(), meta: jsonShape() } },
 		}).table('ledger')
 		await ledger.set([
@@ -1739,9 +1739,9 @@ describe('Table — the query door', () => {
 
 	it('reads only the admitted copy, so a condition added to a live query after the door is ignored', async () => {
 		const gate = new ScanGate()
-		const memory = createMemoryDriver()
+		const memory = createInMemoryDriver()
 		const people = createDatabase({
-			driver: createMemoryAdapter(memory, { scan: (name) => gate.scan(memory.scan(name)) }),
+			driver: createInMemoryAdapter(memory, { scan: (name) => gate.scan(memory.scan(name)) }),
 			tables: { people: { id: stringShape(), age: integerShape() } },
 		}).table('people')
 		await people.set([

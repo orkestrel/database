@@ -9,20 +9,20 @@ import {
 	sortById,
 } from '../../setupServer.js'
 import type { DatabaseInterface } from '@src/core'
-import { createDatabase, createMemoryDriver, equalsValue } from '@src/core'
+import { createDatabase, createInMemoryDriver, equalsValue } from '@src/core'
 import { createSQLiteDriver } from '@src/server'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { DatabaseFixture, REFUSED_PARITY_READS, collectRankStreamIds } from '../../setup.js'
 
 // Cross-backend PARITY suite — the enduring regression net proving the
 // SQLite driver (exact-or-refine over `src/server`) returns byte-identical
-// query results to the reference `MemoryDriver` (the pure core engine over
+// query results to the reference `InMemoryDriver` (the pure core engine over
 // a scan), across every clause operator, ordering, paging, and aggregate the
 // public `Table` / `Query` surface exposes. Data-driven: one shared fixture +
 // two CASES tables (row-returning and scalar-returning), each run against
 // both backends and compared.
 
-describe('cross-backend parity — MemoryDriver vs SQLiteDriver', () => {
+describe('cross-backend parity — InMemoryDriver vs SQLiteDriver', () => {
 	const memory = new DatabaseFixture<DatabaseInterface<{ readonly users: typeof USERS }>>()
 	const sqlite = new DatabaseFixture<DatabaseInterface<{ readonly users: typeof USERS }>>()
 
@@ -91,7 +91,7 @@ describe('cross-backend parity — MemoryDriver vs SQLiteDriver', () => {
 describe('cross-backend public aggregate adversaries', () => {
 	it('matches optional-nullable and order-sensitive real accumulation through Table', async () => {
 		const memory = createDatabase({
-			driver: createMemoryDriver(),
+			driver: createInMemoryDriver(),
 			tables: { metrics: METRICS },
 		})
 		const sqlite = createDatabase({

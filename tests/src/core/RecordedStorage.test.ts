@@ -1,13 +1,13 @@
 import type { StorageMember } from '@src/core'
 import type { StreamPage } from '@src/core'
 import { collect, createRecorder } from '@orkestrel/test'
-import { createMemoryDriver, RecordedStorage } from '@src/core'
+import { createInMemoryDriver, RecordedStorage } from '@src/core'
 import { describe, expect, it } from 'vitest'
-import { createMemoryAdapter, FormStorage, streamThenFail, tableSchemas } from '../../setup.js'
+import { createInMemoryAdapter, FormStorage, streamThenFail, tableSchemas } from '../../setup.js'
 
 describe('RecordedStorage', () => {
 	it('reports each call as it is invoked, with the keys it addresses and the rows it returns', async () => {
-		const memory = createMemoryDriver()
+		const memory = createInMemoryDriver()
 		await memory.open(tableSchemas('users'))
 		const calls = createRecorder<[member: StorageMember, keys: number, rows: StreamPage]>()
 		const recorded = new RecordedStorage(memory, calls.handler)
@@ -37,7 +37,7 @@ describe('RecordedStorage', () => {
 	})
 
 	it('forwards each keyed call in the form it received', async () => {
-		const memory = createMemoryDriver()
+		const memory = createInMemoryDriver()
 		await memory.open(tableSchemas('users'))
 		const source = new FormStorage(memory)
 		const recorded = new RecordedStorage(
@@ -65,7 +65,7 @@ describe('RecordedStorage', () => {
 	})
 
 	it('counts a call the storage rejects, and a scan returned and never pulled, as one call with no row', async () => {
-		const memory = createMemoryDriver()
+		const memory = createInMemoryDriver()
 		await memory.open(tableSchemas('users'))
 		await memory.insert('users', 'a', { id: 'a' })
 		const calls = createRecorder<[member: StorageMember, keys: number, rows: StreamPage]>()
@@ -81,11 +81,11 @@ describe('RecordedStorage', () => {
 	})
 
 	it('counts the rows a scan yielded before its source threw', async () => {
-		const memory = createMemoryDriver()
+		const memory = createInMemoryDriver()
 		await memory.open(tableSchemas('users'))
 		const calls = createRecorder<[member: StorageMember, keys: number, rows: StreamPage]>()
 		const recorded = new RecordedStorage(
-			createMemoryAdapter(memory, {
+			createInMemoryAdapter(memory, {
 				scan: () => streamThenFail([{ id: 'a' }, { id: 'b' }], 'scan failed'),
 			}),
 			calls.handler,
@@ -95,7 +95,7 @@ describe('RecordedStorage', () => {
 	})
 
 	it('refuses mismatched batch lists and mixed forms before the storage sees them, reporting nothing', async () => {
-		const memory = createMemoryDriver()
+		const memory = createInMemoryDriver()
 		await memory.open(tableSchemas('users'))
 		const calls = createRecorder<[StorageMember, number, StreamPage]>()
 		const recorded = new RecordedStorage(memory, calls.handler)

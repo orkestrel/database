@@ -15,7 +15,7 @@ import type { DatabaseEvent, MigrateEvent, UserRow } from '../../setup.js'
 import {
 	captureFailure,
 	createDatabase,
-	createMemoryDriver,
+	createInMemoryDriver,
 	isDatabaseError,
 	StorageJournal,
 	StorageRecorder,
@@ -36,7 +36,7 @@ import { describe, expect, it } from 'vitest'
 import {
 	buildUserRows,
 	createConstrainedUsersDatabase as userDatabase,
-	createMemoryAdapter,
+	createInMemoryAdapter,
 	createRecordedUsers,
 	interceptStorage,
 	DatabaseCounter,
@@ -71,10 +71,10 @@ describe('Database lifecycle', () => {
 	})
 
 	it('retries a failed lazy driver open and publishes one successful open transition', async () => {
-		const memory = createMemoryDriver()
+		const memory = createInMemoryDriver()
 		const failure = new Error('first open failed')
 		const opens: Array<readonly TableSchema[]> = []
-		const driver = createMemoryAdapter(memory, {
+		const driver = createInMemoryAdapter(memory, {
 			async open(schema) {
 				opens.push(schema)
 				if (opens.length === 1) throw failure
@@ -144,7 +144,7 @@ describe('table() accessor', () => {
 	// slot to lock the open-view widening the same call site relies on.
 	it('locks the concrete-consumer annotation pattern (guards TS2589)', () => {
 		const db = createDatabase({
-			driver: createMemoryDriver(),
+			driver: createInMemoryDriver(),
 			tables: { users: { id: stringShape(), name: stringShape(), age: integerShape() } },
 		})
 		const users: TableInterface<UserRow> = db.table('users')
@@ -160,7 +160,7 @@ describe('table() accessor', () => {
 	// widening to `Row` (or any drift) breaks it.
 	it('infers a declared table row precisely', async () => {
 		const db = createDatabase({
-			driver: createMemoryDriver(),
+			driver: createInMemoryDriver(),
 			tables: { widgets: { id: stringShape(), age: integerShape() } },
 		})
 		const widgets: TableInterface<{ readonly id: string; readonly age: number }> =
@@ -185,7 +185,7 @@ describe('table() accessor', () => {
 describe('primary option', () => {
 	it('names a non-id primary-key column per table', async () => {
 		const db = createDatabase({
-			driver: createMemoryDriver(),
+			driver: createInMemoryDriver(),
 			tables: { posts: { slug: stringShape(), title: stringShape() } },
 			primary: { posts: 'slug' },
 		})
@@ -199,7 +199,7 @@ describe('primary option', () => {
 describe('indexes option', () => {
 	it('accepts a per-table indexes option; CRUD works (the scan-only driver ignores it)', async () => {
 		const db = createDatabase({
-			driver: createMemoryDriver(),
+			driver: createInMemoryDriver(),
 			tables: {
 				posts: { id: stringShape(), title: stringShape(), author: stringShape() },
 			},
@@ -294,7 +294,7 @@ describe('import / export', () => {
 	})
 
 	it('retains the complete imported schema across a versioned reopen', async () => {
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		const first = createDatabase({
 			driver,
 			tables: { users: { id: stringShape(), name: stringShape() } },
@@ -354,7 +354,7 @@ describe('transactions', () => {
 
 	it('persists a global UUID generated inside a real Memory transaction', async () => {
 		const db = createDatabase({
-			driver: createMemoryDriver(),
+			driver: createInMemoryDriver(),
 			tables: { events: { id: optionalShape(stringShape()), kind: stringShape() } },
 		})
 		const key = await db.transaction(async (transaction) => {
@@ -409,7 +409,7 @@ describe('transactions', () => {
 	})
 
 	it('drains an immediately admitted root write before a failing transaction snapshots', async () => {
-		const memory = createMemoryDriver()
+		const memory = createInMemoryDriver()
 		const entered = Promise.withResolvers<void>()
 		const release = Promise.withResolvers<void>()
 		const blocked = new DatabaseSwitch(true)
@@ -445,7 +445,7 @@ describe('transactions', () => {
 	})
 
 	it('closes admission first and drains an admitted delayed write before driver close', async () => {
-		const memory = createMemoryDriver()
+		const memory = createInMemoryDriver()
 		const entered = Promise.withResolvers<void>()
 		const release = Promise.withResolvers<void>()
 		const closes = createRecorder<[]>()
@@ -460,7 +460,7 @@ describe('transactions', () => {
 				await memory.write(table, keys, rows, options)
 			},
 		})
-		const driver = createMemoryAdapter(intercepted, {
+		const driver = createInMemoryAdapter(intercepted, {
 			async close() {
 				closes.handler()
 				await memory.close()
@@ -484,9 +484,9 @@ describe('transactions', () => {
 	})
 
 	it('admits each root iterator continuation and cleans a rejected source exactly once', async () => {
-		const memory = createMemoryDriver()
+		const memory = createInMemoryDriver()
 		const cleanups = createRecorder<[]>()
-		const driver = createMemoryAdapter(memory, {
+		const driver = createInMemoryAdapter(memory, {
 			scan(table) {
 				return new IteratorSource(
 					new RecordingIterator(memory.scan(table)[Symbol.asyncIterator](), cleanups.handler),
@@ -530,7 +530,7 @@ describe('transactions', () => {
 
 	it('invalidates scoped tables, queries, cursors, and partially consumed streams after settle', async () => {
 		const db = createDatabase({
-			driver: createMemoryDriver(),
+			driver: createInMemoryDriver(),
 			tables: { users: { id: stringShape(), name: stringShape(), age: integerShape() } },
 		})
 		const captured = Promise.withResolvers<{
@@ -559,7 +559,7 @@ describe('transactions', () => {
 	})
 
 	it('drains an unawaited accepted update while root access remains blocked', async () => {
-		const memory = createMemoryDriver()
+		const memory = createInMemoryDriver()
 		const entered = Promise.withResolvers<void>()
 		const release = Promise.withResolvers<void>()
 		const held = new DatabaseSwitch(true)
@@ -623,7 +623,7 @@ describe('transactions', () => {
 	})
 
 	it('drains accepted work and rolls back after a synchronous callback throw', async () => {
-		const memory = createMemoryDriver()
+		const memory = createInMemoryDriver()
 		const entered = Promise.withResolvers<void>()
 		const release = Promise.withResolvers<void>()
 		const blocking = new DatabaseSwitch()
@@ -749,7 +749,7 @@ describe('Database — emitter (push observation surface)', () => {
 	})
 
 	it('emits no rollback event when rollback itself fails', async () => {
-		const memory = createMemoryDriver()
+		const memory = createInMemoryDriver()
 		const failure = new Error('rollback failed')
 		const reason = new Error('scope failed')
 		const failing = new DatabaseSwitch()
@@ -781,10 +781,10 @@ describe('Database — emitter (push observation surface)', () => {
 	})
 
 	it('preserves native rollback cleanup and transaction evidence in one DRIVER error', async () => {
-		const memory = createMemoryDriver()
+		const memory = createInMemoryDriver()
 		const cleanup = new Error('native cleanup failed')
 		const reason = new Error('native scope failed')
-		const driver = createMemoryAdapter(memory, {
+		const driver = createInMemoryAdapter(memory, {
 			async transaction(scope) {
 				const journal = new StorageJournal(memory)
 				try {
@@ -817,7 +817,7 @@ describe('Database — emitter (push observation surface)', () => {
 		const open = createRecorder<[]>()
 		const commit = createRecorder<[]>()
 		const db = createDatabase({
-			driver: createMemoryDriver(),
+			driver: createInMemoryDriver(),
 			tables: { users: { id: stringShape(), name: stringShape(), age: integerShape() } },
 			on: { open: open.handler, commit: commit.handler },
 		})
@@ -901,13 +901,13 @@ describe('Database — emitter (push observation surface)', () => {
 // by using `planMigration`, applies the resulting plan through the driver's optional
 // `migrate` hook, and returns the applied plan. Throws `MIGRATION` when the driver
 // lacks the hook (propagated driver errors, for example unknown-table, pass through
-// as-is — covered by `MemoryDriver`'s own tests and `conformDriver`). Checks abort
+// as-is — covered by `InMemoryDriver`'s own tests and `conformDriver`). Checks abort
 // at entry.
 // Emits `migrate` AFTER a successful apply (`.claude/rules/patterns.md` § Stateful emitters).
 
 describe('migrate()', () => {
 	it('applies a column.remove plan, strips stored rows, and emits migrate once', async () => {
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		const deployed: readonly TableSchema[] = [
 			{
 				name: 'users',
@@ -936,7 +936,7 @@ describe('migrate()', () => {
 
 	it('rejects an explicit deployed schema after the database has opened', async () => {
 		const db = createDatabase({
-			driver: createMemoryDriver(),
+			driver: createInMemoryDriver(),
 			tables: { users: { id: stringShape(), name: stringShape() } },
 		})
 		await db.open()
@@ -944,8 +944,8 @@ describe('migrate()', () => {
 	})
 
 	it('rejects with MIGRATION when the driver has no migrate hook; no event fires', async () => {
-		const memory = createMemoryDriver()
-		const driver = createMemoryAdapter(memory)
+		const memory = createInMemoryDriver()
+		const driver = createInMemoryAdapter(memory)
 		const db = createDatabase({
 			driver,
 			tables: { users: { id: stringShape(), name: stringShape() } },
@@ -956,9 +956,9 @@ describe('migrate()', () => {
 	})
 
 	it('checks the abort signal at entry; driver.migrate is never called, no event fires', async () => {
-		const memory = createMemoryDriver()
+		const memory = createInMemoryDriver()
 		const calls: MigrationInput[] = []
-		const driver = createMemoryAdapter(memory, {
+		const driver = createInMemoryAdapter(memory, {
 			async migrate(plan) {
 				calls.push(plan)
 			},
@@ -978,10 +978,10 @@ describe('migrate()', () => {
 	})
 
 	it('fails closed after apply rejection and allows an explicit migration retry', async () => {
-		const memory = createMemoryDriver()
+		const memory = createInMemoryDriver()
 		const failure = new Error('apply failed')
 		const applies = new DatabaseCounter()
-		const driver = createMemoryAdapter(memory, {
+		const driver = createInMemoryAdapter(memory, {
 			async migrate(input) {
 				applies.next()
 				if (applies.count === 1) throw failure
@@ -1019,7 +1019,7 @@ describe('migrate()', () => {
 
 	it('returns a zero-step plan and still invokes the driver when deployed matches declared', async () => {
 		const db = createDatabase({
-			driver: createMemoryDriver(),
+			driver: createInMemoryDriver(),
 			tables: { users: { id: stringShape(), name: stringShape() } },
 		})
 		const events = createRecorders<DatabaseEventMap, MigrateEvent>(db.emitter, MIGRATE_EVENTS)
@@ -1040,7 +1040,7 @@ describe('migrate()', () => {
 	})
 
 	it('rejects an unsafe required-column migration before opening or stamping the driver', async () => {
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		const deployed: readonly TableSchema[] = [
 			{
 				name: 'users',
@@ -1075,7 +1075,7 @@ describe('migrate()', () => {
 
 describe('version reconciliation (open())', () => {
 	it('stamps { version, declared schema } on a fresh memory driver without a migrate event', async () => {
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		const db = createDatabase({
 			driver,
 			tables: { users: { id: stringShape(), name: stringShape() } },
@@ -1090,7 +1090,7 @@ describe('version reconciliation (open())', () => {
 	})
 
 	it('applies a column.remove plan, strips rows, and re-stamps when reopening at a higher version', async () => {
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		const legacySchema: readonly TableSchema[] = [
 			{
 				name: 'users',
@@ -1124,7 +1124,7 @@ describe('version reconciliation (open())', () => {
 	})
 
 	it('rejects MIGRATION on open() when the stored version is newer than declared', async () => {
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		await driver.open([])
 		await driver.stamp?.({ version: 5, schema: [] })
 		const db = createDatabase({
@@ -1136,7 +1136,7 @@ describe('version reconciliation (open())', () => {
 	})
 
 	it('rejects MIGRATION on open() when the stored schema drifts at the declared version', async () => {
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		const stored: readonly TableSchema[] = [
 			{
 				name: 'users',
@@ -1156,7 +1156,7 @@ describe('version reconciliation (open())', () => {
 	})
 
 	it('accepts table, column, and index-list reordering during same-version reconciliation', async () => {
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		const stored: readonly TableSchema[] = [
 			{
 				name: 'users',
@@ -1255,8 +1255,8 @@ describe('version reconciliation (open())', () => {
 	})
 
 	it('succeeds silently on open() when version is set and the driver lacks metadata and stamp', async () => {
-		const memory = createMemoryDriver()
-		const driver = createMemoryAdapter(memory)
+		const memory = createInMemoryDriver()
+		const driver = createInMemoryAdapter(memory)
 		const db = createDatabase({
 			driver,
 			tables: { users: { id: stringShape(), name: stringShape() } },
@@ -1311,7 +1311,7 @@ describe('Database — journal scope on a driver without transaction', () => {
 	})
 
 	it('journals a cleared table alone and restores it on rejection', async () => {
-		const recorder = new StorageRecorder(createMemoryDriver())
+		const recorder = new StorageRecorder(createInMemoryDriver())
 		const db = createDatabase({
 			driver: recorder.driver,
 			tables: {
@@ -1342,7 +1342,7 @@ describe('Database — journal scope on a driver without transaction', () => {
 	})
 
 	it('records nothing for a failed first-touch read, so a later write records its prior row', async () => {
-		const memory = createMemoryDriver()
+		const memory = createInMemoryDriver()
 		const failing = new DatabaseSwitch(true)
 		const failure = new Error('transient read failure')
 		const driver = interceptStorage(memory, {
@@ -1383,7 +1383,7 @@ describe('Database — journal scope on a driver without transaction', () => {
 	})
 
 	it('records nothing for a failed clear capture, so a retried clear and a later write restore', async () => {
-		const memory = createMemoryDriver()
+		const memory = createInMemoryDriver()
 		const failing = new DatabaseSwitch()
 		const failure = new Error('transient capture failure')
 		const driver = interceptStorage(memory, {
@@ -1454,7 +1454,7 @@ describe('Database — journal scope on a driver without transaction', () => {
 describe('Database — contract cache', () => {
 	it('gives an imported view of a same-named table its own stable contract', async () => {
 		const db = createDatabase({
-			driver: createMemoryDriver(),
+			driver: createInMemoryDriver(),
 			tables: { users: { id: stringShape(), name: stringShape({ min: 1 }) } },
 		})
 		const strict = db.import({ users: { id: stringShape(), name: stringShape({ min: 5 }) } })
@@ -1481,7 +1481,7 @@ describe('Database — contract cache', () => {
 
 describe('Database — the query door in every view', () => {
 	it('admits a read through the columns of a transaction table and of an imported view', async () => {
-		const recorder = new StorageRecorder(createMemoryDriver())
+		const recorder = new StorageRecorder(createInMemoryDriver())
 		const db = createDatabase({
 			driver: recorder.driver,
 			tables: { users: { id: stringShape(), age: integerShape() } },
@@ -1538,7 +1538,7 @@ describe('function column', () => {
 		const error = await captureFailure(async () => {
 			await Promise.resolve(
 				createDatabase({
-					driver: createMemoryDriver(),
+					driver: createInMemoryDriver(),
 					tables: { jobs: { id: stringShape(), run: shape } },
 				}),
 			)
@@ -1553,7 +1553,7 @@ describe('function column', () => {
 describe('function nested in a json column', () => {
 	it.each(['add', 'set'] as const)('refuses it at the write through %s', async (method) => {
 		const db: DatabaseInterface = createDatabase({
-			driver: createMemoryDriver(),
+			driver: createInMemoryDriver(),
 			tables: { jobs: { id: stringShape(), meta: jsonShape() } },
 		})
 		const jobs = db.table('jobs')

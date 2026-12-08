@@ -10,7 +10,7 @@ import { SQLiteDriver } from './drivers/SQLiteDriver.js'
  * Pass it to `createDatabase` from `@orkestrel/database` to run the typed
  * database against a single JSON file instead of memory — the `Database` /
  * `Table` / `Query` API is unchanged; only where the bytes live changes.
- * The driver is the reference `MemoryDriver` plus JSON-file persistence: `open` loads
+ * The driver is the reference `InMemoryDriver` plus JSON-file persistence: `open` loads
  * the file, every mutation flushes the whole store back, and querying runs through
  * the core engine's `matchesQuery`. The driver implements the native `stream`
  * hook and neither `records` nor `aggregate`, so the engine answers every query

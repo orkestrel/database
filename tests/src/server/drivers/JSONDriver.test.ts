@@ -47,7 +47,7 @@ describe('driver conformance — JSONDriver', () => {
 // mocks — `.claude/rules/tests.md` § Test contract): open + keyed
 // read/write/delete/keys/scan(KEY order)/clear, batches that apply every row or none in
 // memory and in the file, persistence across a close / reopen, and fail-closed recovery on
-// every existing invalid file. It is a decorator over MemoryDriver, so key order is inherited;
+// every existing invalid file. It is a decorator over InMemoryDriver, so key order is inherited;
 // these assert the persistence layer the decorator adds.
 
 // The shared driver-conformance schema (a text-primary `users` table + a non-`id`
@@ -258,7 +258,7 @@ describe('JSONDriver', () => {
 		})
 	})
 
-	describe('key order (inherited from MemoryDriver)', () => {
+	describe('key order (inherited from InMemoryDriver)', () => {
 		it('lists keys in key order though inserted out of order', async () => {
 			await fixture.value.driver.write('users', 'u3', {
 				id: 'u3',

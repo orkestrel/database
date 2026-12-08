@@ -1,4 +1,4 @@
-import { createMemoryDriver, StorageJournal, StorageRecorder, tallyCalls } from '@src/core'
+import { createInMemoryDriver, StorageJournal, StorageRecorder, tallyCalls } from '@src/core'
 import { waitForDelay } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
 import { interceptStorage, tableSchemas } from '../../setup.js'
@@ -10,7 +10,7 @@ import { interceptStorage, tableSchemas } from '../../setup.js'
 
 describe('StorageJournal — restore', () => {
 	it('restores an updated row, deletes an inserted key, and puts back a deleted row', async () => {
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		await driver.open(tableSchemas('users'))
 		await driver.write(
 			'users',
@@ -38,7 +38,7 @@ describe('StorageJournal — restore', () => {
 	})
 
 	it('reads each key once, in one list read per call, and restores in one call per kind', async () => {
-		const recorder = new StorageRecorder(createMemoryDriver())
+		const recorder = new StorageRecorder(createInMemoryDriver())
 		await recorder.driver.open(tableSchemas('users'))
 		await recorder.driver.write('users', ['u1', 'u2'], [{ id: 'u1' }, { id: 'u2' }])
 		const journal = new StorageJournal(recorder.driver)
@@ -54,7 +54,7 @@ describe('StorageJournal — restore', () => {
 	})
 
 	it('makes no call when it recorded nothing', async () => {
-		const recorder = new StorageRecorder(createMemoryDriver())
+		const recorder = new StorageRecorder(createInMemoryDriver())
 		await recorder.driver.open(tableSchemas('users'))
 		const journal = new StorageJournal(recorder.driver)
 		const { calls } = await recorder.measure(() => journal.restore())
@@ -64,7 +64,7 @@ describe('StorageJournal — restore', () => {
 
 describe('StorageJournal — adverse orderings', () => {
 	it('records the first prior row when two unawaited writes touch one key', async () => {
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		await driver.open(tableSchemas('users'))
 		await driver.write('users', 'u1', { id: 'u1', n: 1 })
 		const journal = new StorageJournal(driver)
@@ -77,7 +77,7 @@ describe('StorageJournal — adverse orderings', () => {
 	})
 
 	it('waits on the delayed prior read of a key before a later write to it reaches the storage', async () => {
-		const memory = createMemoryDriver()
+		const memory = createInMemoryDriver()
 		await memory.open(tableSchemas('users'))
 		await memory.write('users', 'u1', { id: 'u1', n: 1 })
 		const gate = Promise.withResolvers<void>()
@@ -102,7 +102,7 @@ describe('StorageJournal — adverse orderings', () => {
 	})
 
 	it('restores a key written before a clear to its row ahead of the scope', async () => {
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		await driver.open(tableSchemas('users'))
 		await driver.write(
 			'users',
@@ -132,7 +132,7 @@ describe('StorageJournal — adverse orderings', () => {
 	})
 
 	it('clears and restores the named table alone', async () => {
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		await driver.open(tableSchemas('users', 'posts'))
 		await driver.write('users', 'u1', { id: 'u1' })
 		await driver.write('posts', 'p1', { id: 'p1' })
@@ -145,7 +145,7 @@ describe('StorageJournal — adverse orderings', () => {
 	})
 
 	it('writes nothing when a prior read fails, and restores nothing for that key', async () => {
-		const memory = createMemoryDriver()
+		const memory = createInMemoryDriver()
 		await memory.open(tableSchemas('users'))
 		await memory.write('users', 'u1', { id: 'u1', n: 1 })
 		const failure = new Error('read failed')
@@ -161,7 +161,7 @@ describe('StorageJournal — adverse orderings', () => {
 	})
 
 	it('refuses lists of different lengths ahead of the prior read', async () => {
-		const recorder = new StorageRecorder(createMemoryDriver())
+		const recorder = new StorageRecorder(createInMemoryDriver())
 		await recorder.driver.open(tableSchemas('users'))
 		const journal = new StorageJournal(recorder.driver)
 		const { value, calls } = await recorder.measure(() =>

@@ -18,9 +18,9 @@ import { StreamPage } from './StreamPage.js'
  * @example
  * ```ts
  * import type { StreamPage } from '@orkestrel/database'
- * import { createMemoryDriver, RecordedStorage } from '@orkestrel/database'
+ * import { createInMemoryDriver, RecordedStorage } from '@orkestrel/database'
  *
- * const driver = createMemoryDriver()
+ * const driver = createInMemoryDriver()
  * await driver.open([{ name: 'users', primary: 'id', columns: [{ name: 'id', storage: 'text', optional: false, nullable: false }], indexes: [] }])
  * await driver.write('users', 'u1', { id: 'u1' })
  * const counters: StreamPage[] = []

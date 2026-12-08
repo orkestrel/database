@@ -9,7 +9,7 @@ import {
 	CONFORMANCE_USERS_SCHEMA,
 	conformDriver,
 	createDatabase,
-	createMemoryDriver,
+	createInMemoryDriver,
 	filterRows,
 	isDatabaseError,
 	readPlannedAggregate,
@@ -691,7 +691,7 @@ describe('IndexedDBDriver', () => {
 
 		it('matches Memory across records, count, and stream for non-finite indexed operands', async () => {
 			const memory = createDatabase({
-				driver: createMemoryDriver(),
+				driver: createInMemoryDriver(),
 				tables: { people: { id: stringShape(), name: stringShape(), age: integerShape() } },
 				indexes: { people: [['age']] },
 			})
@@ -2067,7 +2067,7 @@ describe('IndexedDBDriver', () => {
 				createIndexedDBDriver(database),
 				buildItems(40),
 			)
-			const memory = await seedItems(createMemoryDriver(), buildItems(40))
+			const memory = await seedItems(createInMemoryDriver(), buildItems(40))
 			try {
 				for (const input of ITEM_READS.filter((read) => read.aggregate === undefined)) {
 					expect({ input, rows: await items.records(input) }).toEqual({

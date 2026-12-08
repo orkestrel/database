@@ -1604,7 +1604,7 @@ export function tallyCalls(calls: readonly StorageCall[], member: StorageMember)
  *
  * @example
  * ```ts
- * const driver = createMemoryDriver()
+ * const driver = createInMemoryDriver()
  * await driver.open([{ name: 'users', primary: 'id', columns: [{ name: 'id', storage: 'text', optional: false, nullable: false }], indexes: [] }])
  * await driver.write('users', ['a', 'b'], [{ id: 'a' }, { id: 'b' }])
  * const rows = new StreamPage(0)
@@ -1703,7 +1703,7 @@ export function findPlanFaults(input: ReadInput, plan: ReadPlan): readonly strin
  *
  * @example
  * ```ts
- * planRead(createMemoryDriver(), 'users', { limit: 1, order: [] }) // { native: {}, residual: { limit: 1 } }
+ * planRead(createInMemoryDriver(), 'users', { limit: 1, order: [] }) // { native: {}, residual: { limit: 1 } }
  * ```
  */
 export function planRead(storage: StorageInterface, table: string, input: ReadInput): ReadPlan {

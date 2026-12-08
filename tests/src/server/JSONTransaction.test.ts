@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { MemoryDriver } from '@src/core'
+import { InMemoryDriver } from '@src/core'
 import { JSONTransaction } from '@src/server'
 import { tableSchemas } from '../../setup.js'
 
 describe('JSONTransaction', () => {
 	it('keeps projected schema and identities after invalidating the memory capability', async () => {
-		const memory = new MemoryDriver()
+		const memory = new InMemoryDriver()
 		await memory.open(tableSchemas('users'))
 		const original = {}
 		const identities = new Map([['users', original]])

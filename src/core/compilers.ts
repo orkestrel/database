@@ -375,7 +375,7 @@ export function computeAggregate(
  *
  * @example
  * ```ts
- * await Array.fromAsync(streamPlannedRows(createMemoryDriver(), 'users', {}, { limit: 1 })) // the first row
+ * await Array.fromAsync(streamPlannedRows(createInMemoryDriver(), 'users', {}, { limit: 1 })) // the first row
  * ```
  */
 export async function* streamPlannedRows(
@@ -437,9 +437,9 @@ export async function* streamPlannedRows(
  *
  * @example
  * ```ts
- * import { createMemoryDriver, readPlannedRows } from '@orkestrel/database'
+ * import { createInMemoryDriver, readPlannedRows } from '@orkestrel/database'
  *
- * const driver = createMemoryDriver()
+ * const driver = createInMemoryDriver()
  * await driver.open([{ name: 'users', primary: 'id', columns: [{ name: 'id', storage: 'text', optional: false, nullable: false }], indexes: [] }])
  * await driver.write('users', 'u1', { id: 'u1', age: 36 })
  * await readPlannedRows(driver, 'users', { limit: 1 }) // [{ id: 'u1', age: 36 }]
@@ -517,9 +517,9 @@ export async function readPlannedRows(
  *
  * @example
  * ```ts
- * import { createMemoryDriver, readPlannedAggregate } from '@orkestrel/database'
+ * import { createInMemoryDriver, readPlannedAggregate } from '@orkestrel/database'
  *
- * const driver = createMemoryDriver()
+ * const driver = createInMemoryDriver()
  * await driver.open([{ name: 'users', primary: 'id', columns: [{ name: 'id', storage: 'text', optional: false, nullable: false }], indexes: [] }])
  * await driver.write('users', 'u1', { id: 'u1', age: 36 })
  * await readPlannedAggregate(driver, 'users', {}, { operation: 'sum', column: 'age' }) // 36
@@ -564,9 +564,9 @@ export async function readPlannedAggregate(
  *
  * @example
  * ```ts
- * import { scanPlans, CONFORMANCE_ROWS, CONFORMANCE_SCHEMA, createMemoryDriver } from '@orkestrel/database'
+ * import { scanPlans, CONFORMANCE_ROWS, CONFORMANCE_SCHEMA, createInMemoryDriver } from '@orkestrel/database'
  *
- * const driver = createMemoryDriver()
+ * const driver = createInMemoryDriver()
  * await driver.open(CONFORMANCE_SCHEMA)
  * for (const row of CONFORMANCE_ROWS) await driver.write('users', String(row.id), row)
  * for await (const finding of scanPlans(driver, 'plan')) console.log(finding.check) // logs nothing
@@ -666,9 +666,9 @@ export async function* scanPlans(
  *
  * @example
  * ```ts
- * import { createMemoryDriver, scanDriver } from '@orkestrel/database'
+ * import { createInMemoryDriver, scanDriver } from '@orkestrel/database'
  *
- * for await (const finding of scanDriver(() => createMemoryDriver())) {
+ * for await (const finding of scanDriver(() => createInMemoryDriver())) {
  * 	console.log(finding.check, finding.message)
  * }
  * ```
@@ -1435,9 +1435,9 @@ export async function* scanDriver(
  *
  * @example
  * ```ts
- * import { conformDriver, createMemoryDriver } from '@orkestrel/database'
+ * import { conformDriver, createInMemoryDriver } from '@orkestrel/database'
  *
- * await conformDriver(() => createMemoryDriver()) // resolves when every invariant holds
+ * await conformDriver(() => createInMemoryDriver()) // resolves when every invariant holds
  * ```
  */
 export async function conformDriver(factory: () => DriverInterface): Promise<void> {
@@ -1464,9 +1464,9 @@ export async function conformDriver(factory: () => DriverInterface): Promise<voi
  *
  * @example
  * ```ts
- * import { auditDriver, createMemoryDriver } from '@orkestrel/database'
+ * import { auditDriver, createInMemoryDriver } from '@orkestrel/database'
  *
- * const findings = await auditDriver(() => createMemoryDriver())
+ * const findings = await auditDriver(() => createInMemoryDriver())
  * for (const finding of findings) console.log(`${finding.check}: ${finding.message}`)
  * ```
  */

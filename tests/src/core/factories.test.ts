@@ -1,5 +1,5 @@
 import type { DatabaseStorageInterface, RowOf, TableInterface } from '@src/core'
-import { createDatabase, createMemoryDriver } from '@src/core'
+import { createDatabase, createInMemoryDriver } from '@src/core'
 import { integerShape, stringShape } from '@orkestrel/contract'
 import { collect } from '@orkestrel/test'
 import { describe, expect, expectTypeOf, it } from 'vitest'
@@ -7,13 +7,13 @@ import { tableSchemas } from '../../setup.js'
 
 // The database factories — that each returns a working instance of its interface.
 // The full behavior of what they build is covered in Database.test.ts / Table.test.ts
-// (for `createDatabase`) and MemoryDriver.test.ts (for `createMemoryDriver`); here we
+// (for `createDatabase`) and InMemoryDriver.test.ts (for `createInMemoryDriver`); here we
 // only assert the factory wires up a usable object end to end.
 
 describe('createDatabase', () => {
 	it('types root and transaction storage as precise and broad views', async () => {
 		const tables = { users: { id: stringShape(), name: stringShape() } }
-		const database = createDatabase({ driver: createMemoryDriver(), tables })
+		const database = createDatabase({ driver: createInMemoryDriver(), tables })
 		try {
 			const storage: DatabaseStorageInterface<typeof tables> & DatabaseStorageInterface = database
 			expectTypeOf(storage.table('users')).toEqualTypeOf<
@@ -33,7 +33,7 @@ describe('createDatabase', () => {
 
 	it('returns a working DatabaseInterface (a basic round-trip)', async () => {
 		const db = createDatabase({
-			driver: createMemoryDriver(),
+			driver: createInMemoryDriver(),
 			tables: { users: { id: stringShape(), name: stringShape(), age: integerShape() } },
 		})
 		expect(db.status).toBe('idle')
@@ -44,9 +44,9 @@ describe('createDatabase', () => {
 	})
 })
 
-describe('createMemoryDriver', () => {
+describe('createInMemoryDriver', () => {
 	it('returns a working DriverInterface (open, write, read back, scan)', async () => {
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		await driver.open(tableSchemas('items'))
 		await driver.write('items', 'a', { id: 'a', n: 1 })
 		expect(await driver.read('items', 'a')).toEqual({ id: 'a', n: 1 })

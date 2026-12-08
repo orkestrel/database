@@ -24,7 +24,7 @@ persistent drivers ship alongside it: a trusted-mode SQLite driver in
 with native querying, paging, counting, aggregation, transactions, and atomic migration,
 and an IndexedDB driver in [`src/browser`](../src/browser)
 (surfaced through `@orkestrel/database/browser`) whose plan answers one ranked access path
-over the primary key or an index, with its order, page, and count — beside the I/O-free `MemoryDriver` and the
+over the primary key or an index, with its order, page, and count — beside the I/O-free `InMemoryDriver` and the
 file-persisted `JSONDriver`, whose reads the core answers over `scan`.
 
 ## Surface
@@ -37,11 +37,11 @@ table — fully typed, no annotations — with `table(name)`.
 Declares two tables, opens a memory-backed database over them, and runs a keyed write, a keyed read, and a fluent query:
 
 ```ts
-import { createDatabase, createMemoryDriver } from '@orkestrel/database'
+import { createDatabase, createInMemoryDriver } from '@orkestrel/database'
 import { integerShape, stringShape } from '@orkestrel/contract'
 
 const db = createDatabase({
-	driver: createMemoryDriver(), // any DriverInterface — a persistent backend swaps in, same API
+	driver: createInMemoryDriver(), // any DriverInterface — a persistent backend swaps in, same API
 	tables: {
 		users: { id: stringShape(), name: stringShape(), age: integerShape() },
 		posts: { slug: stringShape(), title: stringShape() },
@@ -74,7 +74,7 @@ produces the JSON Schema, and seeds fixtures.
 | Name                    | Kind     | Signature                                                                         | Summary                                                                                                                                |
 | ----------------------- | -------- | --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | `createDatabase`        | function | `<const T extends TableMap>(options: DatabaseOptions<T>) => DatabaseInterface<T>` | Creates a database over a driver and a declared `tables` schema.                                                                       |
-| `createMemoryDriver`    | function | `() => DriverInterface`                                                           | Creates the in-memory reference `DriverInterface`.                                                                                     |
+| `createInMemoryDriver`  | function | `() => DriverInterface`                                                           | Creates the in-memory reference `DriverInterface`.                                                                                     |
 | `createJSONDriver`      | function | `(path: string) => DriverInterface`                                               | Creates a persistent JSON-file `DriverInterface` for a given path.                                                                     |
 | `createSQLiteDriver`    | function | `(options: SQLiteDriverOptions) => SQLiteDriverInterface`                         | Creates a trusted-mode, server-native SQLite `SQLiteDriverInterface` for a database path, or for `:memory:` when explicitly requested. |
 | `createIndexedDBDriver` | function | `(name: string) => DriverInterface`                                               | Creates a persistent IndexedDB `DriverInterface` for a browser database name.                                                          |
@@ -87,13 +87,13 @@ produces the JSON Schema, and seeds fixtures.
 | `DriverIterator`         | class | `new <T>(source: AsyncIterator<T>, guard: () => void) => AsyncIterableIterator<T>`                                                                   | Forms the internal continuation boundary for a root driver async iterator.                                                                                                        |
 | `ScopedStorage`          | class | `new (source: StorageInterface, guard: () => void) => StorageInterface`                                                                              | Forms the lifetime boundary of a driver's scoped storage: each member runs the guard, then forwards to the storage it wraps.                                                      |
 | `StorageJournal`         | class | `new (source: StorageInterface) => StorageJournalInterface`                                                                                          | Records the prior row of each key a scope writes or deletes, on its first touch, and restores those keys on request — the transaction floor for a driver without `transaction`.   |
-| `MemoryDriver`           | class | `new () => DriverInterface`                                                                                                                          | Implements the reference `DriverInterface` — nested maps, no I/O.                                                                                                                 |
-| `JSONDriver`             | class | `new (path: string) => DriverInterface`                                                                                                              | Implements a persistent `DriverInterface` backed by a single JSON file — the reference `MemoryDriver` plus file load / flush.                                                     |
+| `InMemoryDriver`         | class | `new () => DriverInterface`                                                                                                                          | Implements the reference `DriverInterface` — nested maps, no I/O.                                                                                                                 |
+| `JSONDriver`             | class | `new (path: string) => DriverInterface`                                                                                                              | Implements a persistent `DriverInterface` backed by a single JSON file — the reference `InMemoryDriver` plus file load / flush.                                                   |
 | `SQLiteDriver`           | class | `new (options: SQLiteDriverOptions) => SQLiteDriverInterface`                                                                                        | Implements the `SQLiteDriverInterface` over SQLite — the server-native, trusted-mode backend built on the published `@orkestrel/sqlite` synchronous wrapper.                      |
 | `IndexedDBDriver`        | class | `new (name: string) => DriverInterface`                                                                                                              | Implements the `DriverInterface` over IndexedDB — the persistent browser backend, built on the published `@orkestrel/indexeddb` wrapper.                                          |
 | `IndexedDBBatchIterator` | class | `new (read: (position: AccessPosition \| undefined, size: number) => Promise<AccessBatch>, limit?: number) => AsyncIterableIterator<readonly Row[]>` | Iterates the batches of one stream, each read by its own call, past the position the previous batch reports, up to a total row limit.                                             |
 | `StreamPage`             | class | `new (offset: number) => StreamPageInterface`                                                                                                        | Tracks the matching-row position of one streaming page.                                                                                                                           |
-| `JSONTransaction`        | class | `new (memory: MemoryDriver, schema: readonly TableSchema[], identities: ReadonlyMap<string, object>) => JSONTransaction`                             | Owns the isolated memory store and schema of one JSON transaction.                                                                                                                |
+| `JSONTransaction`        | class | `new (memory: InMemoryDriver, schema: readonly TableSchema[], identities: ReadonlyMap<string, object>) => JSONTransaction`                           | Owns the isolated memory store and schema of one JSON transaction.                                                                                                                |
 | `SQLiteTransaction`      | class | `new (schema: ReadonlyMap<string, TableSchema>, identities: ReadonlyMap<string, object>) => SQLiteTransaction`                                       | Owns the candidate schema and table identities of one SQLite transaction.                                                                                                         |
 | `SQLiteConnection`       | class | `new (database: SQLiteDatabaseInterface) => SQLiteConnection`                                                                                        | Owns one open SQLite connection of the SQLite driver and the prepared statements it reuses, keyed by SQL text and bounded by `STATEMENT_LIMIT` with least-recently-used eviction. |
 
@@ -449,7 +449,7 @@ readonly views. Drivers retain these entities in transaction registries until
 settlement.
 
 ```ts
-import { captureFailure, MemoryDriver, StreamPage } from '@orkestrel/database'
+import { captureFailure, InMemoryDriver, StreamPage } from '@orkestrel/database'
 import { compileBoundSQL, JSONTransaction, SQLiteTransaction } from '@orkestrel/database/server'
 
 const page = new StreamPage(1)
@@ -461,7 +461,7 @@ const sqlite = new SQLiteTransaction(new Map(), new Map())
 sqlite.project([], new Map())
 sqlite.schema.size // 0
 
-const json = new JSONTransaction(new MemoryDriver(), [], new Map())
+const json = new JSONTransaction(new InMemoryDriver(), [], new Map())
 json.project([], new Map())
 json.stop()
 await captureFailure(async () => json.memory) // DatabaseError with code CONFLICT
@@ -757,16 +757,16 @@ These invariants hold across the core database source tree ↔ this guide:
    planned driver against the core engine over `scan`. The following table rules where
    each clause runs in this release:
 
-   | Clause                                                                  | `SQLiteDriver`                                                                                                                                                        | `IndexedDBDriver`                                                                                                                                                                                                                                                                                                                                                                                                   | `MemoryDriver`, `JSONDriver`                                          |
-   | ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
-   | Every operator on a flat `text`, `integer`, `real`, or `boolean` column | Native under every flag combination, with the null forms chosen from the column's flags; `starts` is an index range and `any` / `none` bind one `json_each` parameter | One access path when every connector is `and`, ranked by rule: primary-key `equals` or `any`; a compound index matched on two or more columns; a single-column index with `equals` or `any`, or a compound index whose leading column alone an `equals` binds; then a range or `starts` on the primary key or an index. `below` and `to` read an index only on a required column. The other conditions are residual | Residual over `scan`                                                  |
-   | A nested path; a `json` or `blob` column                                | A prefilter for `equals`, `not`, `any`, and `none` with scalar operands on a nested path under a `json` head, which the core rechecks; residual otherwise             | Residual                                                                                                                                                                                                                                                                                                                                                                                                            | Residual over `scan`                                                  |
-   | An `or` fold                                                            | Native when every condition is; otherwise wholly residual                                                                                                             | Residual                                                                                                                                                                                                                                                                                                                                                                                                            | Residual over `scan`                                                  |
-   | Order                                                                   | Native on a flat column; a column that is both optional and nullable sorts behind a rank of absence, `null`, then its values                                          | Native on the primary key, on a point of an index, and on the access path's index when the order is its unbound required columns in one direction; otherwise residual                                                                                                                                                                                                                                               | Residual over `scan`                                                  |
-   | Page                                                                    | `LIMIT` and `OFFSET` when the residual holds no condition and no order                                                                                                | `records(range, limit)`, or a cursor with `advance(offset)`, when the residual holds no condition and no order; otherwise residual, stopping the stream at `offset + limit` matches                                                                                                                                                                                                                                 | Residual over `scan`                                                  |
-   | `count`                                                                 | `COUNT(*)` when the residual holds no condition                                                                                                                       | `count(range)`, a sum of counts for `any`, when the residual holds no condition                                                                                                                                                                                                                                                                                                                                     | Residual over `scan`                                                  |
-   | `sum`, `average`, `minimum`, `maximum`                                  | Native on an `integer` or `real` column that is not both optional and nullable; `sum` is `TOTAL`, `NULL` over no value                                                | `minimum` and `maximum`: the first entry of the column's index on a required `integer` or `real` column, when the residual holds no condition; `sum` and `average`: residual                                                                                                                                                                                                                                        | Residual over `scan`                                                  |
-   | Transaction                                                             | `BEGIN IMMEDIATE` / `COMMIT` / `ROLLBACK`; the scoped capability declares `plan`, `records`, `stream`, and `aggregate`                                                | The core's before-image journal                                                                                                                                                                                                                                                                                                                                                                                     | `JSONDriver`: native; `MemoryDriver`: the core's before-image journal |
+   | Clause                                                                  | `SQLiteDriver`                                                                                                                                                        | `IndexedDBDriver`                                                                                                                                                                                                                                                                                                                                                                                                   | `InMemoryDriver`, `JSONDriver`                                          |
+   | ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+   | Every operator on a flat `text`, `integer`, `real`, or `boolean` column | Native under every flag combination, with the null forms chosen from the column's flags; `starts` is an index range and `any` / `none` bind one `json_each` parameter | One access path when every connector is `and`, ranked by rule: primary-key `equals` or `any`; a compound index matched on two or more columns; a single-column index with `equals` or `any`, or a compound index whose leading column alone an `equals` binds; then a range or `starts` on the primary key or an index. `below` and `to` read an index only on a required column. The other conditions are residual | Residual over `scan`                                                    |
+   | A nested path; a `json` or `blob` column                                | A prefilter for `equals`, `not`, `any`, and `none` with scalar operands on a nested path under a `json` head, which the core rechecks; residual otherwise             | Residual                                                                                                                                                                                                                                                                                                                                                                                                            | Residual over `scan`                                                    |
+   | An `or` fold                                                            | Native when every condition is; otherwise wholly residual                                                                                                             | Residual                                                                                                                                                                                                                                                                                                                                                                                                            | Residual over `scan`                                                    |
+   | Order                                                                   | Native on a flat column; a column that is both optional and nullable sorts behind a rank of absence, `null`, then its values                                          | Native on the primary key, on a point of an index, and on the access path's index when the order is its unbound required columns in one direction; otherwise residual                                                                                                                                                                                                                                               | Residual over `scan`                                                    |
+   | Page                                                                    | `LIMIT` and `OFFSET` when the residual holds no condition and no order                                                                                                | `records(range, limit)`, or a cursor with `advance(offset)`, when the residual holds no condition and no order; otherwise residual, stopping the stream at `offset + limit` matches                                                                                                                                                                                                                                 | Residual over `scan`                                                    |
+   | `count`                                                                 | `COUNT(*)` when the residual holds no condition                                                                                                                       | `count(range)`, a sum of counts for `any`, when the residual holds no condition                                                                                                                                                                                                                                                                                                                                     | Residual over `scan`                                                    |
+   | `sum`, `average`, `minimum`, `maximum`                                  | Native on an `integer` or `real` column that is not both optional and nullable; `sum` is `TOTAL`, `NULL` over no value                                                | `minimum` and `maximum`: the first entry of the column's index on a required `integer` or `real` column, when the residual holds no condition; `sum` and `average`: residual                                                                                                                                                                                                                                        | Residual over `scan`                                                    |
+   | Transaction                                                             | `BEGIN IMMEDIATE` / `COMMIT` / `ROLLBACK`; the scoped capability declares `plan`, `records`, `stream`, and `aggregate`                                                | The core's before-image journal                                                                                                                                                                                                                                                                                                                                                                                     | `JSONDriver`: native; `InMemoryDriver`: the core's before-image journal |
 
    The rule fixes these semantics on every driver: text order and text ranges are the
    engine's binary order, so SQLite orders by code point where the core orders by UTF-16
@@ -777,7 +777,7 @@ These invariants hold across the core database source tree ↔ this guide:
    floating-point `TOTAL`, which an integer sum past 2^53 reads as without raising. Every write is admitted
    through the contract, so every stored row conforms; a returned stored row that fails the
    contract raises `DRIVER`, and SQLite raises `DRIVER` for a stored value that does not
-   match its column's declaration. `MemoryDriver` lacks a native `transaction?`, so the
+   match its column's declaration. `InMemoryDriver` lacks a native `transaction?`, so the
    core's journal carries its transactions; `JSONDriver` does implement
    `transaction?` — it clones the committed memory/schema/metadata into an
    isolated candidate, passes only that candidate's capability to the callback,
@@ -792,7 +792,7 @@ These invariants hold across the core database source tree ↔ this guide:
    remain usable. Memory and IndexedDB need no equivalent root wrapper because
    neither exposes a callback transaction. `Database.transaction` over a `JSONDriver`
    therefore prefers this native path over the journal. Both reference drivers also
-   implement the paired `metadata?` / `stamp?` — `MemoryDriver` in-process only
+   implement the paired `metadata?` / `stamp?` — `InMemoryDriver` in-process only
    (the owned `DriverMetadata` snapshot lives in instance memory), `JSONDriver` persisted:
    the file is `{ metadata?: DriverMetadata, tables }`, with `metadata` present only
    once the store has been `stamp`ed at least once (an old, pre-versioning
@@ -924,13 +924,13 @@ These invariants hold across the core database source tree ↔ this guide:
 8. **Doc ↔ source method bijection.** Every behavioral interface's
    `## Methods` table lists exactly its public methods (call-signature
    members) — exhaustive, both directions — and each implementing class
-   (`Database` / `MemoryDriver` / `JSONDriver` / `SQLiteDriver` /
+   (`Database` / `InMemoryDriver` / `JSONDriver` / `SQLiteDriver` /
    `IndexedDBDriver` / `Table` / `Query`) implements
    every required method and adds none beyond the interface (optional members
    like `records?` / `aggregate?` / `transaction?` / `stream?` /
-   `migrate?` / `metadata?` / `stamp?` may be omitted). `MemoryDriver` and
+   `migrate?` / `metadata?` / `stamp?` may be omitted). `InMemoryDriver` and
    `JSONDriver` both omit `records?` / `aggregate?`, and both
-   implement `stream?` / `migrate?` / `metadata?` / `stamp?`; `MemoryDriver` still
+   implement `stream?` / `migrate?` / `metadata?` / `stamp?`; `InMemoryDriver` still
    omits `transaction?` (the core's journal carries its scopes) while `JSONDriver`
    implements `transaction?` too (isolated candidate state plus one atomic
    publish on callback fulfillment). `SQLiteDriver` implements every optional hook — `records?` /
@@ -1045,7 +1045,7 @@ These invariants hold across the core database source tree ↔ this guide:
     fields must copy-in/copy-out isolated, not only its top-level fields),
     and the journal phase asserts the same nested isolation for a list read whose rows the
     journal restores — a driver that shallow-copies anywhere in its write/read/scan
-    boundary fails conformance (`MemoryDriver` passes by deep-copying through
+    boundary fails conformance (`InMemoryDriver` passes by deep-copying through
     `structuredClone` at every one of those boundaries). The first violated
     invariant throws a `CONFORMANCE` `DatabaseError` naming the failed check.
 13. **Backend faults surface as `DatabaseError`, never raw.** No native
@@ -1117,9 +1117,9 @@ These invariants hold across the core database source tree ↔ this guide:
 
 What ships is the **core in-between** (schema-aware: `open` receives a
 derived `TableSchema[]`, with `shapeToColumnStorage` mapping each column's shape), its
-reference `MemoryDriver`, and the persistent `JSONDriver`, `SQLiteDriver`, and
+reference `InMemoryDriver`, and the persistent `JSONDriver`, `SQLiteDriver`, and
 `IndexedDBDriver` backends. `JSONDriver` in `src/server` is a decorator over
-`MemoryDriver` that loads/flushes a single JSON file — every primitive
+`InMemoryDriver` that loads/flushes a single JSON file — every primitive
 delegates to the inner memory driver, so querying, key-order `scan` / `keys`,
 and the all-or-nothing batches are inherited unchanged; `JSONDriver.migrate`
 additionally persists the migrated state, and every flush is atomic — written
@@ -1164,11 +1164,11 @@ primitive (the observation lives in the core layer above it).
 Declares two tables with per-column contracts, a non-default primary key, and a secondary index, then reads back each table's resolved primary column:
 
 ```ts
-import { createDatabase, createMemoryDriver } from '@orkestrel/database'
+import { createDatabase, createInMemoryDriver } from '@orkestrel/database'
 import { integerShape, literalShape, optionalShape, stringShape } from '@orkestrel/contract'
 
 const db = createDatabase({
-	driver: createMemoryDriver(),
+	driver: createInMemoryDriver(),
 	name: 'app',
 	tables: {
 		// Each table's value is its columns — wrapped in an `objectShape` for you.
@@ -1205,12 +1205,12 @@ and in production. Pick the driver per environment and pass it to
 `createDatabase`:
 
 ```ts
-import { createDatabase, createMemoryDriver } from '@orkestrel/database' // tests / ephemeral — no I/O
+import { createDatabase, createInMemoryDriver } from '@orkestrel/database' // tests / ephemeral — no I/O
 import { createJSONDriver } from '@orkestrel/database/server' // node — persisted to a file
 import { integerShape, stringShape } from '@orkestrel/contract'
 
 const driver =
-	process.env.NODE_ENV === 'test' ? createMemoryDriver() : createJSONDriver('data/app.json')
+	process.env.NODE_ENV === 'test' ? createInMemoryDriver() : createJSONDriver('data/app.json')
 const db = createDatabase({
 	driver,
 	tables: { users: { id: stringShape(), age: integerShape() } },
@@ -1219,7 +1219,7 @@ const db = createDatabase({
 void db
 ```
 
-`MemoryDriver` implements the native `stream` hook and neither `records` nor
+`InMemoryDriver` implements the native `stream` hook and neither `records` nor
 `aggregate`, so the core engine's `matchesQuery` answers every query on either
 path. It is I/O-free, making it the storage behind tests, ephemeral caches, and any code
 that wants the database API without a persistent backend. Its row boundary
@@ -1234,11 +1234,11 @@ about where the bytes live, never about behavior.
 Runs every keyed operation — `set`, `add`, `update`, `get`, `resolve`, `has`, `remove`, and `clear` — against one table:
 
 ```ts
-import { createDatabase, createMemoryDriver } from '@orkestrel/database'
+import { createDatabase, createInMemoryDriver } from '@orkestrel/database'
 import { integerShape, optionalShape, stringShape } from '@orkestrel/contract'
 
 const users = createDatabase({
-	driver: createMemoryDriver(),
+	driver: createInMemoryDriver(),
 	tables: {
 		users: {
 			id: stringShape(),
@@ -1275,11 +1275,11 @@ with `CONFLICT`.
 call these directly:
 
 ```ts
-import { createDatabase, createMemoryDriver } from '@orkestrel/database'
+import { createDatabase, createInMemoryDriver } from '@orkestrel/database'
 import { integerShape, stringShape } from '@orkestrel/contract'
 
 const users = createDatabase({
-	driver: createMemoryDriver(),
+	driver: createInMemoryDriver(),
 	tables: { users: { id: stringShape(), age: integerShape() } },
 }).table('users')
 
@@ -1298,11 +1298,11 @@ of each fault; when the column pass reports, it also names the column and operat
 fault and lists the declared columns:
 
 ```ts
-import { createDatabase, createMemoryDriver } from '@orkestrel/database'
+import { createDatabase, createInMemoryDriver } from '@orkestrel/database'
 import { integerShape, optionalShape, stringShape } from '@orkestrel/contract'
 
 const items = createDatabase({
-	driver: createMemoryDriver(),
+	driver: createInMemoryDriver(),
 	tables: {
 		items: { id: stringShape(), rank: integerShape(), note: optionalShape(stringShape()) },
 	},
@@ -1340,11 +1340,11 @@ are honored as rows stream; `order` is ignored (sorted output is `records()`
 closes the underlying source, and each call returns a fresh iterable:
 
 ```ts
-import { createDatabase, createMemoryDriver } from '@orkestrel/database'
+import { createDatabase, createInMemoryDriver } from '@orkestrel/database'
 import { integerShape, stringShape } from '@orkestrel/contract'
 
 const users = createDatabase({
-	driver: createMemoryDriver(),
+	driver: createInMemoryDriver(),
 	tables: {
 		users: {
 			id: stringShape(),
@@ -1382,13 +1382,13 @@ driver to the backend commit point:
 import {
 	checkAbort,
 	createDatabase,
-	createMemoryDriver,
+	createInMemoryDriver,
 	isDatabaseError,
 } from '@orkestrel/database'
 import { integerShape, stringShape } from '@orkestrel/contract'
 
 const users = createDatabase({
-	driver: createMemoryDriver(),
+	driver: createInMemoryDriver(),
 	tables: {
 		users: { id: stringShape(), name: stringShape(), age: integerShape(), role: stringShape() },
 	},
@@ -1433,7 +1433,7 @@ changes (no `getMany` / `setAll`):
 
 ```ts
 import type { RowOf } from '@orkestrel/database'
-import { createDatabase, createMemoryDriver } from '@orkestrel/database'
+import { createDatabase, createInMemoryDriver } from '@orkestrel/database'
 import { integerShape, stringShape } from '@orkestrel/contract'
 
 const columns = {
@@ -1443,7 +1443,7 @@ const columns = {
 	role: stringShape(),
 }
 const users = createDatabase({
-	driver: createMemoryDriver(),
+	driver: createInMemoryDriver(),
 	tables: { users: columns },
 }).table('users')
 const row1: RowOf<typeof columns> = { id: 'u1', name: 'Ada', age: 36, role: 'admin' }
@@ -1462,7 +1462,7 @@ await users.remove(['u1', 'u2']) // → boolean, true only when every distinct l
 A batch is one driver call that applies every row or none. The table admits every row through
 the contract ahead of that call, so a refused row applies none of the batch, and a conflicting
 `add` member does the same. SQLite runs the batch as one transaction, or as one savepoint
-inside a scope; IndexedDB runs it in one `database.write` scope; `MemoryDriver` and
+inside a scope; IndexedDB runs it in one `database.write` scope; `InMemoryDriver` and
 `JSONDriver` check every row ahead of the first change. `get`, `resolve`, and `has` of a key
 list are one list `read`, and `update` of a key list is one list `read` and one list
 `write`.
@@ -1472,13 +1472,13 @@ list are one list `read`, and `update` of a key list is one list `read` and one 
 Repairs a numeric string through the table's contract before the write, stores the number, and refuses the bare write and an undeclared column:
 
 ```ts
-import { createDatabase, createMemoryDriver, isDatabaseError } from '@orkestrel/database'
+import { createDatabase, createInMemoryDriver, isDatabaseError } from '@orkestrel/database'
 import type { DatabaseInterface } from '@orkestrel/database'
 import { integerShape, repairValue, stringShape } from '@orkestrel/contract'
 
 // A DatabaseInterface hands out untyped rows, as a boundary that holds loose data needs.
 const db: DatabaseInterface = createDatabase({
-	driver: createMemoryDriver(),
+	driver: createInMemoryDriver(),
 	tables: {
 		users: { id: stringShape(), name: stringShape(), age: integerShape(), role: stringShape() },
 	},
@@ -1507,11 +1507,11 @@ if (isDatabaseError(refused)) refused.context?.faults // [{ reason: 'extra', pat
 Chains conditions, an order, and a limit through the query builder and collects the matching rows:
 
 ```ts
-import { createDatabase, createMemoryDriver } from '@orkestrel/database'
+import { createDatabase, createInMemoryDriver } from '@orkestrel/database'
 import { integerShape, stringShape } from '@orkestrel/contract'
 
 const users = createDatabase({
-	driver: createMemoryDriver(),
+	driver: createInMemoryDriver(),
 	tables: {
 		users: { id: stringShape(), name: stringShape(), age: integerShape(), role: stringShape() },
 	},
@@ -1554,11 +1554,11 @@ Every condition operator uses the same `condition` method and explicit,
 serializable input:
 
 ```ts
-import { createDatabase, createMemoryDriver } from '@orkestrel/database'
+import { createDatabase, createInMemoryDriver } from '@orkestrel/database'
 import { integerShape, optionalShape, stringShape } from '@orkestrel/contract'
 
 const users = createDatabase({
-	driver: createMemoryDriver(),
+	driver: createInMemoryDriver(),
 	tables: {
 		users: {
 			id: stringShape(),
@@ -1664,11 +1664,11 @@ column** (never split on `.`), while an **array descends** into a nested
 string's _value_ is never parsed — there are no magic strings here.
 
 ```ts
-import { createDatabase, createMemoryDriver } from '@orkestrel/database'
+import { createDatabase, createInMemoryDriver } from '@orkestrel/database'
 import { numberShape, objectShape, stringShape } from '@orkestrel/contract'
 
 const db = createDatabase({
-	driver: createMemoryDriver(),
+	driver: createInMemoryDriver(),
 	tables: {
 		events: {
 			id: stringShape(),
@@ -1721,11 +1721,11 @@ with `CONFLICT` after its transaction settles. One rejected operation does not
 poison later admitted work.
 
 ```ts
-import { createDatabase, createMemoryDriver } from '@orkestrel/database'
+import { createDatabase, createInMemoryDriver } from '@orkestrel/database'
 import { integerShape, stringShape } from '@orkestrel/contract'
 
 const users = createDatabase({
-	driver: createMemoryDriver(),
+	driver: createInMemoryDriver(),
 	tables: {
 		users: { id: stringShape(), age: integerShape(), role: stringShape() },
 	},
@@ -1756,11 +1756,11 @@ every table captured from it throw `CONFLICT` after the scope settles.
 Runs a scoped callback across two tables that commits on success and rolls every table back when the scope throws:
 
 ```ts
-import { createDatabase, createMemoryDriver } from '@orkestrel/database'
+import { createDatabase, createInMemoryDriver } from '@orkestrel/database'
 import { integerShape, stringShape } from '@orkestrel/contract'
 
 const db = createDatabase({
-	driver: createMemoryDriver(),
+	driver: createInMemoryDriver(),
 	tables: {
 		users: {
 			id: stringShape(),
@@ -1814,7 +1814,7 @@ error. `rollback(error)` reports only a completed rollback whose original
 scope/drain error is still being propagated — a cleanup failure is never
 reported as a successful rollback.
 
-On a driver without `transaction?` (`MemoryDriver`, `IndexedDBDriver`, a custom backend), the
+On a driver without `transaction?` (`InMemoryDriver`, `IndexedDBDriver`, a custom backend), the
 core runs the scope through its before-image journal, `StorageJournal`: each write, insert,
 or delete reads the prior rows of its untouched keys in one list `read` ahead of the write,
 and a `clear` reads its table's keys and rows ahead of emptying it. On rejection the journal
@@ -1824,9 +1824,9 @@ Reads go to the driver, so a native read inside the scope sees the scope's write
 journal gives rollback on rejection and no crash atomicity:
 
 ```ts
-import { createMemoryDriver, StorageJournal } from '@orkestrel/database'
+import { createInMemoryDriver, StorageJournal } from '@orkestrel/database'
 
-const driver = createMemoryDriver()
+const driver = createInMemoryDriver()
 await driver.open([
 	{
 		name: 'users',
@@ -1919,7 +1919,7 @@ directly is still the low-level path
 
 ```ts
 import type { TableSchema } from '@orkestrel/database'
-import { createMemoryDriver, migrateRows, planMigration } from '@orkestrel/database'
+import { createInMemoryDriver, migrateRows, planMigration } from '@orkestrel/database'
 
 const deployed: readonly TableSchema[] = [
 	{
@@ -1941,7 +1941,7 @@ const declared: readonly TableSchema[] = [
 	},
 ]
 const plan = planMigration(deployed, declared) // { from: 0, to: 1, steps: [...] }
-const driver = createMemoryDriver()
+const driver = createInMemoryDriver()
 await driver.open(deployed) // open the physical schema that is actually deployed
 await driver.migrate?.({ plan }) // atomic schema + row migration
 
@@ -1956,11 +1956,11 @@ orchestration against the database's own declared `tables`, so the caller
 only has to track what is deployed:
 
 ```ts
-import { createDatabase, createMemoryDriver } from '@orkestrel/database'
+import { createDatabase, createInMemoryDriver } from '@orkestrel/database'
 import { integerShape, stringShape } from '@orkestrel/contract'
 
 const db = createDatabase({
-	driver: createMemoryDriver(),
+	driver: createInMemoryDriver(),
 	tables: { users: { id: stringShape(), name: stringShape(), age: integerShape() } },
 })
 const deployed: readonly import('@orkestrel/database').TableSchema[] = [
@@ -2128,7 +2128,7 @@ and their scoped candidate equivalents clone metadata synchronously before
 queue admission or another await can yield to caller mutation. Candidate/root
 publication, serialization, and every `metadata()` copy-out clone again, so the
 serialized value is an owned validated snapshot and each returned value is
-distinct and deeply frozen. General rows retain `MemoryDriver`'s native
+distinct and deeply frozen. General rows retain `InMemoryDriver`'s native
 structured-clone behavior and are not forced through the JSON metadata cloner.
 
 `SQLiteDriver` applies the same boundary at persisted-row ingress, every
@@ -2146,9 +2146,9 @@ uphold — call it from a new driver's own test suite (or a smoke script) to
 prove it is a drop-in `DriverInterface`:
 
 ```ts
-import { conformDriver, createMemoryDriver } from '@orkestrel/database'
+import { conformDriver, createInMemoryDriver } from '@orkestrel/database'
 
-await conformDriver(() => createMemoryDriver()) // resolves once every phase passes
+await conformDriver(() => createInMemoryDriver()) // resolves once every phase passes
 // A driver that violates an invariant rejects with DatabaseError('CONFORMANCE', ...)
 ```
 
@@ -2160,15 +2160,15 @@ wanting the complete picture in one run rather than fixing one invariant at
 a time:
 
 ```ts
-import { auditDriver, createMemoryDriver } from '@orkestrel/database'
+import { auditDriver, createInMemoryDriver } from '@orkestrel/database'
 
-const findings = await auditDriver(() => createMemoryDriver())
+const findings = await auditDriver(() => createInMemoryDriver())
 // [] — a fully conformant driver
 for (const finding of findings) console.log(`${finding.check}: ${finding.message}`)
 
 // The lower-level generator these two build on — one phase per yield, lazy:
 import { scanDriver } from '@orkestrel/database'
-for await (const finding of scanDriver(() => createMemoryDriver())) {
+for await (const finding of scanDriver(() => createInMemoryDriver())) {
 	console.log(finding.check, finding.context)
 }
 ```
@@ -2183,17 +2183,17 @@ Browser consumers relying on the default require a secure context that exposes
 `crypto.randomUUID()`; otherwise supply a generator or an explicit primary.
 
 ```ts
-import { createDatabase, createMemoryDriver } from '@orkestrel/database'
+import { createDatabase, createInMemoryDriver } from '@orkestrel/database'
 import { integerShape, optionalShape, stringShape } from '@orkestrel/contract'
 
 const db = createDatabase({
-	driver: createMemoryDriver(),
+	driver: createInMemoryDriver(),
 	tables: { posts: { id: optionalShape(stringShape()), title: stringShape() } },
 })
 await db.table('posts').set({ title: 'Hello' }) // a fresh UUID
 
 const numbered = createDatabase({
-	driver: createMemoryDriver(),
+	driver: createInMemoryDriver(),
 	tables: { events: { id: optionalShape(integerShape()), name: stringShape() } },
 	generator: () => 42,
 })
@@ -2215,11 +2215,11 @@ after the relevant transition, so a listener can never change what a write
 or a transaction does.
 
 ```ts
-import { createDatabase, createMemoryDriver } from '@orkestrel/database'
+import { createDatabase, createInMemoryDriver } from '@orkestrel/database'
 import { stringShape } from '@orkestrel/contract'
 
 const db = createDatabase({
-	driver: createMemoryDriver(),
+	driver: createInMemoryDriver(),
 	tables: { users: { id: stringShape(), name: stringShape() } },
 	on: { commit: () => console.log('transaction committed') },
 })
@@ -2282,11 +2282,11 @@ names) and returns a typed view of those tables over the **same** driver.
 between databases or environments and for diffing migrations.
 
 ```ts
-import { createDatabase, createMemoryDriver } from '@orkestrel/database'
+import { createDatabase, createInMemoryDriver } from '@orkestrel/database'
 import { integerShape, stringShape } from '@orkestrel/contract'
 
 const db = createDatabase({
-	driver: createMemoryDriver(),
+	driver: createInMemoryDriver(),
 	tables: { users: { id: stringShape(), name: stringShape() } },
 })
 
@@ -2315,11 +2315,11 @@ exported.primary // 'id'
 Reads a table's contract schema, generates a reproducible seed row, and guards an unknown value against it:
 
 ```ts
-import { createDatabase, createMemoryDriver } from '@orkestrel/database'
+import { createDatabase, createInMemoryDriver } from '@orkestrel/database'
 import { stringShape } from '@orkestrel/contract'
 
 const users = createDatabase({
-	driver: createMemoryDriver(),
+	driver: createInMemoryDriver(),
 	tables: { users: { id: stringShape(), name: stringShape() } },
 }).table('users')
 const value: unknown = { id: 'u1', name: 'Ada' }
@@ -2335,11 +2335,11 @@ The driver connects lazily on first table use; call `open` to connect
 eagerly instead (useful to fail fast at startup, before the first request):
 
 ```ts
-import { createDatabase, createMemoryDriver } from '@orkestrel/database'
+import { createDatabase, createInMemoryDriver } from '@orkestrel/database'
 import { stringShape } from '@orkestrel/contract'
 
 const db = createDatabase({
-	driver: createMemoryDriver(),
+	driver: createInMemoryDriver(),
 	tables: { users: { id: stringShape() } },
 })
 await db.open() // connects immediately — table() calls after this never wait on it
@@ -2370,9 +2370,9 @@ it directly (as `Table` does internally) shows the whole required surface:
 
 ```ts
 import type { TableSchema } from '@orkestrel/database'
-import { createMemoryDriver } from '@orkestrel/database'
+import { createInMemoryDriver } from '@orkestrel/database'
 
-const driver = createMemoryDriver()
+const driver = createInMemoryDriver()
 const schema: readonly TableSchema[] = [
 	{
 		name: 'users',
@@ -2456,12 +2456,12 @@ its source declares, so a read plans as it would on the source:
 import { integerShape, stringShape } from '@orkestrel/contract'
 import {
 	createDatabase,
-	createMemoryDriver,
+	createInMemoryDriver,
 	StorageRecorder,
 	tallyCalls,
 } from '@orkestrel/database'
 
-const recorder = new StorageRecorder(createMemoryDriver())
+const recorder = new StorageRecorder(createInMemoryDriver())
 const users = createDatabase({
 	driver: recorder.driver,
 	tables: { users: { id: stringShape(), age: integerShape() } },
@@ -2503,7 +2503,7 @@ array, and every entry is a record with a usable, unique declared primary key.
 A bare `{ tables }` document remains a valid unstamped legacy file. No corrupt
 document is rewritten, quarantined, or repaired automatically; external repair
 followed by `open` on the same driver retries normally. It is a decorator over
-`MemoryDriver`, but each nontransactional point mutation is one exclusive
+`InMemoryDriver`, but each nontransactional point mutation is one exclusive
 queue job spanning preimage capture, speculative memory change, temp-file
 staging, atomic rename, and success or restoration. Reads wait behind that
 job, so they never observe its speculative state. An abort while queued rejects
@@ -2596,7 +2596,7 @@ wholly native when `residual` equals `{}`. `planSQLiteQuery` is the SQLite drive
 and `compileQuerySQL` compiles its native side; `planIndexedDBQuery` is the IndexedDB
 driver's plan, which keeps one ranked access path native with the order, page, and count it
 serves. A driver without `plan`, such as
-`MemoryDriver` and `JSONDriver`, answers the whole read as residual over `scan`. `Table` runs
+`InMemoryDriver` and `JSONDriver`, answers the whole read as residual over `scan`. `Table` runs
 every read through `readPlannedRows`, `readPlannedAggregate`, and `streamPlannedRows`, the one
 read procedure `scanDriver`'s differential checks.
 
@@ -2968,7 +2968,7 @@ mapMigrationError(fault) // → the same, but an UPGRADE or a RECORD fault becom
   [Observing](#observing)); emitting is a pure side-channel, so a listener
   never changes what a write or transaction does (and a throwing one can't
   corrupt it).
-- **Use `MemoryDriver` for tests and ephemeral data** — no I/O, and
+- **Use `InMemoryDriver` for tests and ephemeral data** — no I/O, and
   `JSONDriver` swaps in unchanged when writes need to survive a restart.
 
 ## Migrating from 0.0.24
@@ -2978,7 +2978,7 @@ that adopts it. A name in this section that the package no longer exports is wri
 
 | 0.0.24                                                                                                                                                                                                                                                       | This release                                                                                                                                                                                                            |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| DriverInterface.snapshot, on `MemoryDriver`, `JSONDriver`, `SQLiteDriver`, and `IndexedDBDriver`                                                                                                                                                             | Removed; a scope on a driver without `transaction?` runs through `StorageJournal`, and a custom driver drops the member                                                                                                 |
+| DriverInterface.snapshot, on `InMemoryDriver`, `JSONDriver`, `SQLiteDriver`, and `IndexedDBDriver`                                                                                                                                                           | Removed; a scope on a driver without `transaction?` runs through `StorageJournal`, and a custom driver drops the member                                                                                                 |
 | A custom `StorageInterface` with single-key `read`, `write`, `insert`, and `delete`                                                                                                                                                                          | Each member adds its list overload: `read(table, keys)`, `write(table, keys, rows, options?)`, `insert(table, keys, rows, options?)`, and `delete(table, keys, options?)`, each one call that applies every row or none |
 | A `Table` batch (`set`, `add`, `update`, `remove` of a list) that kept the rows ahead of a failure                                                                                                                                                           | The batch applies no row; a caller that relied on the earlier rows writes them as their own batch                                                                                                                       |
 | An abort between the items of a batch                                                                                                                                                                                                                        | The signal is checked at entry and at the driver's commit point; an abort ahead of the commit applies no row                                                                                                            |
@@ -2995,7 +2995,7 @@ that adopts it. A name in this section that the package no longer exports is wri
 | `IndexedDBDriver` answering one condition natively and reading every candidate row for an order, a page, or a count                                                                                                                                          | It ranks one access path, serves the order, page, `count`, `minimum`, and `maximum` that path serves, declares `aggregate?`, and streams in batches of `STREAM_BATCH_SIZE`                                              |
 | An undeclared index surviving `IndexedDBDriver.open()`                                                                                                                                                                                                       | `open()` drops it on a connection at the next version; a concurrent bump raises `DRIVER` with `context.retryable`                                                                                                       |
 | A stored IndexedDB value that is no record                                                                                                                                                                                                                   | A read raises `DRIVER` with `context.code` `'RECORD'`; `migrate()` raises `MIGRATION`; the metadata record raises the metadata-invalid refusal                                                                          |
-| A transaction on `MemoryDriver` or `IndexedDBDriver` that copied the whole store                                                                                                                                                                             | The journal reads and restores only the keys the scope touched, and a `clear` journals its table alone                                                                                                                  |
+| A transaction on `InMemoryDriver` or `IndexedDBDriver` that copied the whole store                                                                                                                                                                           | The journal reads and restores only the keys the scope touched, and a `clear` journals its table alone                                                                                                                  |
 | `createSQLiteDriver` returning `DriverInterface`                                                                                                                                                                                                             | It returns `SQLiteDriverInterface`, which adds the `pragma` method; `SQLiteDriver` implements it                                                                                                                        |
 | A SQLite scope, list write, and `migrate` opening with a deferred `BEGIN`                                                                                                                                                                                    | Each opens with `BEGIN IMMEDIATE`; a contended scope is refused at its start, before its callback runs                                                                                                                  |
 | A writable SQLite file keeping the engine's journal mode                                                                                                                                                                                                     | It opens under `journal_mode = WAL` unless `pragmas` names `journal_mode`; a `':memory:'` database and a `readonly` open keep theirs                                                                                    |
@@ -3017,7 +3017,7 @@ exports is written plain, without code formatting.
 | matchesOrderExactly, matchesAggregateExactly, EXACT_COLUMN_STORAGE, EXACT_RANGE_COLUMN_STORAGE                                              | Removed; `planSQLiteQuery` answers each question                                                                                                                                                                                                                                                                                      |
 | selectPlan(input, schema, indexes)                                                                                                          | `findAccessPlan(input, schema, indexes)` for the access path, and `planIndexedDBQuery(input, schema, indexes)` for the split                                                                                                                                                                                                          |
 | QueryPlan                                                                                                                                   | `AccessPlan`                                                                                                                                                                                                                                                                                                                          |
-| `MemoryDriver.stream`, `JSONDriver.stream`                                                                                                  | Removed; call `Table.scan`, or `streamPlannedRows` over the driver                                                                                                                                                                                                                                                                    |
+| `InMemoryDriver.stream`, `JSONDriver.stream`                                                                                                | Removed; call `Table.scan`, or `streamPlannedRows` over the driver                                                                                                                                                                                                                                                                    |
 | `matchesWildcardSegment(value: string, segment: string, …)`                                                                                 | `matchesWildcardSegment(value: readonly string[], segment: readonly string[], …)`, over code points                                                                                                                                                                                                                                   |
 | `decodeValue` and `decodeRow` returning absence for a malformed cell                                                                        | Both raise `DRIVER` with `table`, `column`, and `key`                                                                                                                                                                                                                                                                                 |
 | `compileOrderSQL` ending with a bare primary-key term                                                                                       | The primary-key term always carries `ASC` or `DESC`, in the direction of the final term                                                                                                                                                                                                                                               |
@@ -3042,8 +3042,8 @@ to `Scalar`.
 - [`tests/src/core/cloners.test.ts`](../tests/src/core/cloners.test.ts) — `cloneDriverMetadata` ownership: normalized deeply frozen distinct output, caller-mutation isolation, and `VALIDATION` translation for malformed, cyclic, functional, accessor, and unexpected/revoked-proxy inputs without leaking raw Contract or caller errors; `normalizeDriverSchema`'s sorted, deeply frozen canonical snapshot and its `VALIDATION` refusal.
 - [`tests/src/core/compilers.test.ts`](../tests/src/core/compilers.test.ts) — `planMigration`'s step order and its `MIGRATION` throw on a shared column's storage/nullability drift, and `projectMigrationSchema`'s sequential projection.
 - [`tests/src/core/validators.test.ts`](../tests/src/core/validators.test.ts) — total boundary guards for keys, columns, tables, driver schemas, migrations, inputs, and metadata.
-- [`tests/src/core/helpers.test.ts`](../tests/src/core/helpers.test.ts) — the query engine: `validatePage`'s strict page matrix, deterministic field order, exact non-finite diagnostics, and legal zero; `findColumn`'s flat-column lookup and its `undefined` miss; `resolvePrimary`'s declared-or-default key and `requireColumns`'s typed map lookup with its `NOT_FOUND` throw; `compareValues` total order, every `matchesCondition` operator (the equality family — `equals` / `not` / `any` / `none` — through `equalsValue`, including `NaN`-equals-`NaN`; the range family through `compareValues`), `matchesQuery` folding, `filterRows`, `sortRows`, `applyQuery`, `computeAggregate`, `extractKey`, `shapeToColumnStorage`'s shape → portable-type mapping (scalars, `json` for object/array/union/raw, optional/nullable unwrap, literal-by-values), total `isDriverMetadata` rejection of malformed and unexpected getter/proxy input, `equalsValue`'s structural equality, and the `scanDriver` / `conformDriver` / `auditDriver` battery against `MemoryDriver` and a deliberately-broken driver (each check fails with a `CONFORMANCE` `DatabaseError`), including the deepened `write-read` nested-field checks, the journal phase (a shallow-copying driver fails it), and the batch phase (a per-row list insert fails it); `buildBatch`'s pairing and refusals and `computeRemoved`'s first-occurrence rule.
-- [`tests/src/core/drivers/MemoryDriver.test.ts`](../tests/src/core/drivers/MemoryDriver.test.ts) — the driver primitive: `open(schema)` readies tables, read/write/atomic-insert/delete/keys/scan/clear, list reads in key order, list writes and inserts that apply every row or none, list deletes that report each key once, duplicate-insert `CONFLICT`, non-JSON row isolation through native `structuredClone`, metadata stamp/migrate/copy-out ownership through `cloneDriverMetadata`, strict stream paging, and pre-aborted point mutations rejecting `ABORTED` without changing rows.
+- [`tests/src/core/helpers.test.ts`](../tests/src/core/helpers.test.ts) — the query engine: `validatePage`'s strict page matrix, deterministic field order, exact non-finite diagnostics, and legal zero; `findColumn`'s flat-column lookup and its `undefined` miss; `resolvePrimary`'s declared-or-default key and `requireColumns`'s typed map lookup with its `NOT_FOUND` throw; `compareValues` total order, every `matchesCondition` operator (the equality family — `equals` / `not` / `any` / `none` — through `equalsValue`, including `NaN`-equals-`NaN`; the range family through `compareValues`), `matchesQuery` folding, `filterRows`, `sortRows`, `applyQuery`, `computeAggregate`, `extractKey`, `shapeToColumnStorage`'s shape → portable-type mapping (scalars, `json` for object/array/union/raw, optional/nullable unwrap, literal-by-values), total `isDriverMetadata` rejection of malformed and unexpected getter/proxy input, `equalsValue`'s structural equality, and the `scanDriver` / `conformDriver` / `auditDriver` battery against `InMemoryDriver` and a deliberately-broken driver (each check fails with a `CONFORMANCE` `DatabaseError`), including the deepened `write-read` nested-field checks, the journal phase (a shallow-copying driver fails it), and the batch phase (a per-row list insert fails it); `buildBatch`'s pairing and refusals and `computeRemoved`'s first-occurrence rule.
+- [`tests/src/core/drivers/InMemoryDriver.test.ts`](../tests/src/core/drivers/InMemoryDriver.test.ts) — the driver primitive: `open(schema)` readies tables, read/write/atomic-insert/delete/keys/scan/clear, list reads in key order, list writes and inserts that apply every row or none, list deletes that report each key once, duplicate-insert `CONFLICT`, non-JSON row isolation through native `structuredClone`, metadata stamp/migrate/copy-out ownership through `cloneDriverMetadata`, strict stream paging, and pre-aborted point mutations rejecting `ABORTED` without changing rows.
 - [`tests/src/core/Database.test.ts`](../tests/src/core/Database.test.ts) — declared tables, lazy connect, typed CRUD, custom keys, indexes, import/export, and callback transactions: whole accepted-operation drain, synchronous-throw and asynchronous-rejection reason identity, caught-operation rejection still rolling back, callback-over-drain error precedence, root/import/lifecycle/nesting barriers, stale scoped table/query/cursor/stream invalidation, and truthful successful-rollback-only events. It also covers explicit migration and versioned open: deployed-schema-first reconciliation, fresh stamp, same-version no-op, atomic upgrade input, higher-version rejection, paired-hook enforcement (metadata-only and stamp-only are inert), and migrate-event behavior.
 - [`tests/src/core/ScopedIterator.test.ts`](../tests/src/core/ScopedIterator.test.ts) — direct internal continuation-lifetime coverage: tracked `next` / `return` / `throw`, the readiness thunk running before every advance and its failure preempting the source, synchronous source throws, missing methods, concurrent accepted continuations, idle iterators, late conflicts, and exactly-once rejected cleanup.
 - [`tests/src/core/DriverIterator.test.ts`](../tests/src/core/DriverIterator.test.ts) — direct root-driver continuation coverage: pre/post-read guards, produced-row discard, terminalization, return races, missing methods, throw delegation, and exactly-once cleanup.
@@ -3053,10 +3053,10 @@ to `Scalar`.
 - [`tests/src/core/StorageRecorder.test.ts`](../tests/src/core/StorageRecorder.test.ts) — the recorder over real drivers: rows returned and yielded per member, scoped calls inside a native transaction, the members it declares, a rejected call and an unpulled stream each counted as invoked, and a stream abandoned early or failing part way.
 - [`tests/src/core/RecordedStorage.test.ts`](../tests/src/core/RecordedStorage.test.ts) — each call reported as it is invoked with its keys and rows, a rejected call and an unpulled scan counted, each keyed call forwarded in its received form, and a scan that throws part way.
 - [`tests/src/core/Table.bench.ts`](../tests/src/core/Table.bench.ts) — the point read on a held table and through `database.table(name)`, a scope with one read, and the door on a ten-condition count, beside a published build that `DATABASE_BASELINE` names; `npm run test:bench` runs it and no gate does.
-- [`tests/src/core/StorageJournal.test.ts`](../tests/src/core/StorageJournal.test.ts) — the before-image journal over a real `MemoryDriver`: restore of updated, inserted, and deleted keys, one list read per call and one restore call per kind, no call when nothing was recorded, and the adverse orderings (unawaited writes to one key, a write on each side of a `clear`, a table cleared alone, a failed prior read that records nothing so a later write records its prior row, a delayed prior read that a later write to the same key waits on, a mismatched batch).
+- [`tests/src/core/StorageJournal.test.ts`](../tests/src/core/StorageJournal.test.ts) — the before-image journal over a real `InMemoryDriver`: restore of updated, inserted, and deleted keys, one list read per call and one restore call per kind, no call when nothing was recorded, and the adverse orderings (unawaited writes to one key, a write on each side of a `clear`, a table cleared alone, a failed prior read that records nothing so a later write records its prior row, a delayed prior read that a later write to the same key waits on, a mismatched batch).
 - [`tests/src/core/ScopedStorage.test.ts`](../tests/src/core/ScopedStorage.test.ts) — the scoped-storage lifetime boundary: forwarding of each member's single and list forms, refusal of every member once the guard throws, and a scan advance refused after the scope settles.
 - [`tests/src/core/Cursor.test.ts`](../tests/src/core/Cursor.test.ts) — cursor behavior over a key snapshot: `value` / `index` / `done`, serialized overlapping `next` / `update` / `remove`, rejection recovery, synchronous runner admission, terminal close before queued work and during dispatched reads/mutations, plus transaction-ledger regressions for deleted-key skipping, unawaited normalized updates, validation rollback, and retained closed/active conflicts.
-- [`tests/src/core/factories.test.ts`](../tests/src/core/factories.test.ts) — `createDatabase` / `createMemoryDriver` each return a working instance of their interface (a round-trip end to end).
+- [`tests/src/core/factories.test.ts`](../tests/src/core/factories.test.ts) — `createDatabase` / `createInMemoryDriver` each return a working instance of their interface (a round-trip end to end).
 - [`tests/src/core/TransactionScope.test.ts`](../tests/src/core/TransactionScope.test.ts) — direct transaction-lifetime coverage: `accepting` and the `check` refusal, synchronous admission through `track`, a synchronous operation throw captured as a rejection, unawaited work contained by `drain`, the drain loop re-reading work another tracked operation admitted, first-failure identity preserved across repeated drains, and `stream`'s per-continuation boundary leaving an idle iterator unpinned.
 - [`tests/src/core/DatabaseContext.test.ts`](../tests/src/core/DatabaseContext.test.ts) — direct shared-context coverage: `register`'s identical-schema merge, its `VALIDATION` conflict, and its `CONFLICT` / `CLOSED` refusals; idle → open → closed transitions emitted once with one shared readiness promise; root admission, its transaction-time `CONFLICT`, and close-time drain; transaction commit / rollback events and value or error propagation, nested-transaction refusal, entry-only signal checking, and a fresh `TransactionScope` per attempt; explicit migration's missing-hook and post-open refusals; and versioned reconciliation's fresh stamp, newer-store rejection, differing-schema rejection, and same-version no-op.
 - [`tests/src/core/DatabaseTransaction.test.ts`](../tests/src/core/DatabaseTransaction.test.ts) — direct transaction-view coverage: the typed table `table()` builds over the scoped driver, its writes landing straight on that driver, the scope `CONFLICT` after settlement, the `NOT_FOUND` refusal for an undeclared table, a per-table primary override, a scoped table refusing work started after settlement, and the configured generator minting a key for a keyless write.
@@ -3068,13 +3068,13 @@ to `Scalar`.
 - [`tests/src/server/helpers.test.ts`](../tests/src/server/helpers.test.ts) — the SQLite bridge: `quoteIdentifier`, codecs, row extraction, `deriveSQLiteIndexName` exact bytes, the planner `planSQLiteQuery` and its `matchesSQLiteCondition` / `computeSuccessor` predicates, `validatePragmas`, strict decode, and `matchesSQLiteAffinity`.
 - [`tests/src/server/compilers.test.ts`](../tests/src/server/compilers.test.ts) — the coherent SQL-emitter cluster: column/field/aggregate compilation, table/index/migration DDL, and the strict-page `QueryInput` → SQL pipeline with exact statements and parameters.
 - [`tests/src/server/inferers.test.ts`](../tests/src/server/inferers.test.ts) — `inferValueStorage`'s nested-operand storage inference: the `ColumnStorage` a `json_extract` operand must encode as, over booleans, integral and fractional numbers, bigints, objects and arrays, strings, `null`, and `undefined`; and `inferSentinelType`'s class per storage, read against a declared table and through the `encodeValue` and `decodeValue` sentinel round trip.
-- [`tests/src/server/integration.test.ts`](../tests/src/server/integration.test.ts) — cross-backend behavioral parity: the same `QueryInput` set run against `MemoryDriver` and `SQLiteDriver` (native and residual reads) produce identical rows/counts/aggregates, and the text-order exemption names the ids SQLite returns under its binary order. Each wrong-class read in its refused-parity table raises the same `VALIDATION` refusal on both engines.
+- [`tests/src/server/integration.test.ts`](../tests/src/server/integration.test.ts) — cross-backend behavioral parity: the same `QueryInput` set run against `InMemoryDriver` and `SQLiteDriver` (native and residual reads) produce identical rows/counts/aggregates, and the text-order exemption names the ids SQLite returns under its binary order. Each wrong-class read in its refused-parity table raises the same `VALIDATION` refusal on both engines.
 - [`tests/src/browser/drivers/IndexedDBDriver.test.ts`](../tests/src/browser/drivers/IndexedDBDriver.test.ts) — `IndexedDBDriver` against real IndexedDB: metadata-only bootstrap and deployed-schema-first reopen, one-transaction `has`/`get` absence discrimination, fail-closed malformed-metadata preservation (including stored `undefined`) and persisted-store loss with deterministic first-loss evidence, physical non-recreation, extra-store retention, external repair, and same-driver retry; bootstrap-lifetime store/version capture and a competing versionchange proving the persisted final open is pinned and retryable; payload-safe errors and table rejection, closed failed state, reserved-store validation, atomic `add` insertion and duplicate `CONFLICT`, active/pre-dispatch/late abort boundaries, strict direct records/stream paging, the plan, the rows read per conformance read, list reads, inserts, and deletes in one transaction each, a journal scope whose native reads see its writes, schema/rows/metadata in one versionchange migration, metadata-only migration input, failed-upgrade reconnection to the old schema, metadata persistence, backend-fault mapping, confirmation that callback `transaction` is absent, a tripwire beyond each plan class's bound that the read never reaches, the differential of every plan class against the core engine, native counts and index extremes that return no row, streams that read one batch at a time, no index entry for a row missing its field, the index reconcile at open with its retryable concurrent bump, and `DRIVER` for a stored non-record.
 - [`tests/src/browser/drivers/IndexedDBDriver.bench.ts`](../tests/src/browser/drivers/IndexedDBDriver.bench.ts) — a bench no gate collects: the key-list, `any`, ordered page, `equals` page, `any` count, `equals` count, and batch cells over one client-shaped store, each beside the wrapper alone; run it with `vitest bench --config vite.config.ts --project src:browser --mode benchmark`.
 - [`tests/src/browser/IndexedDBBatchIterator.test.ts`](../tests/src/browser/IndexedDBBatchIterator.test.ts) — `IndexedDBBatchIterator` over a real store: each batch resumes from the position the previous batch reports, a short batch ends the stream, and an empty batch ends it too.
 - [`tests/src/browser/helpers.test.ts`](../tests/src/browser/helpers.test.ts) — the planner: `conditionToRange` over every comparison operator and `starts`, `findAccessPlan` ranking and its required-column rule, `deriveConditionPlan`, `deriveCompoundPlan`, `buildCompoundRange`, `rankAccessPlan`, `deriveOrderPlan`, `matchesAccessOrder`, `narrowRange`, `planIndexedDBQuery`, backend-error mapping with `RECORD`, and exact `deriveIndexedDBIndexName` bytes.
 - [`tests/src/browser/factories.test.ts`](../tests/src/browser/factories.test.ts) — `createIndexedDBDriver` returns a working `DriverInterface` instance (a round-trip end to end).
-- [`tests/src/browser/integration.test.ts`](../tests/src/browser/integration.test.ts) — cross-backend behavioral parity: the same `QueryInput` set run against `MemoryDriver` and `IndexedDBDriver` produce identical rows/counts, including pushdown edge cases (`below`/`to` on a secondary-indexed column, a reversed `between`). Each wrong-class read in its refused-parity table raises the same `VALIDATION` refusal on both engines.
+- [`tests/src/browser/integration.test.ts`](../tests/src/browser/integration.test.ts) — cross-backend behavioral parity: the same `QueryInput` set run against `InMemoryDriver` and `IndexedDBDriver` produce identical rows/counts, including pushdown edge cases (`below`/`to` on a secondary-indexed column, a reversed `between`). Each wrong-class read in its refused-parity table raises the same `VALIDATION` refusal on both engines.
 
 ## See also
 

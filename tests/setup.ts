@@ -63,10 +63,10 @@ import {
 	createDatabase,
 	extractKey,
 	applyKeys,
-	createMemoryDriver,
+	createInMemoryDriver,
 	isDatabaseError,
 	buildBatch,
-	MemoryDriver,
+	InMemoryDriver,
 	requireColumns,
 	collectColumns,
 	compareValues,
@@ -104,7 +104,7 @@ export async function collectRankStreamIds<T extends { readonly id: string }>(
 /**
  * Declares a minimal {@link TableSchema}`[]` for the named tables — each scan-only (empty
  * `columns` / `indexes`, `primary: 'id'`), enough to ready a table by name on a
- * driver that reads only `name` (the reference `MemoryDriver`).
+ * driver that reads only `name` (the reference `InMemoryDriver`).
  *
  * @param names - The table names to declare
  * @returns One scan-only schema per name
@@ -186,7 +186,7 @@ export function userRows(): readonly UserRow[] {
 
 /**
  * Stands up a LIVE, seeded `users` {@link import('@src/core').TableInterface} for the `database`
- * entity tests — `createDatabase({ driver: createMemoryDriver(), tables: { users: columns } })`,
+ * entity tests — `createDatabase({ driver: createInMemoryDriver(), tables: { users: columns } })`,
  * seed the rows, and return `db.table('users')` (see `.claude/rules/tests.md`
  * § Shared test infrastructure). The shared form of the per-file
  * `seeded()` the `Cursor` / `Query` tests each hand-rolled (each over the SAME base
@@ -205,7 +205,7 @@ export function userRows(): readonly UserRow[] {
 export async function seedUsersTable<const C extends ColumnMap>(
 	columns: C,
 	seed: (users: TableInterface<RowOf<C>>) => Promise<unknown>,
-	driver: DriverInterface = createMemoryDriver(),
+	driver: DriverInterface = createInMemoryDriver(),
 ): Promise<TableInterface<RowOf<C>>> {
 	const database = createDatabase({ driver, tables: { users: columns } })
 	const users = database.table('users')
@@ -217,7 +217,7 @@ export async function seedUsersTable<const C extends ColumnMap>(
  * Stands up a constrained `users` {@link import('@src/core').DatabaseInterface} — the shared
  * shape `Database.test.ts`'s local `userDatabase()` and `Table.test.ts`'s local `userTable()`
  * each hand-rolled byte-for-byte (see `.claude/rules/tests.md`
- * § Shared test infrastructure): `createDatabase({ driver: createMemoryDriver(),
+ * § Shared test infrastructure): `createDatabase({ driver: createInMemoryDriver(),
  * name: 'app', tables: { users: { id, name: min(1), age: min(0) } } })`. `error` forwards to the
  * database's own `EmitterErrorHandler` (the one axis `userDatabase` varied); a fresh database is
  * built on every call so a mutating test never leaks.
@@ -230,7 +230,7 @@ export function createConstrainedUsersDatabase(error?: EmitterErrorHandler): {
 	readonly users: TableInterface<UserRow>
 } {
 	const db = createDatabase({
-		driver: createMemoryDriver(),
+		driver: createInMemoryDriver(),
 		name: 'app',
 		tables: {
 			users: { id: stringShape(), name: stringShape({ min: 1 }), age: integerShape({ min: 0 }) },
@@ -247,7 +247,7 @@ export function createConstrainedUsersDatabase(error?: EmitterErrorHandler): {
  * @param driver - The real driver to record. Default: a fresh Memory driver
  * @returns The recorder, the database, and its users table
  */
-export function createRecordedUsers(driver: DriverInterface = createMemoryDriver()): {
+export function createRecordedUsers(driver: DriverInterface = createInMemoryDriver()): {
 	readonly recorder: StorageRecorder
 	readonly db: DatabaseInterface
 	readonly users: TableInterface<UserRow>
@@ -333,7 +333,7 @@ export const CURSOR_ROWS: readonly CursorUserRow[] = [
  * @param driver - The storage driver; defaults to a fresh real Memory driver
  * @returns The database and its typed `users` table
  */
-export function createCursorDatabase(driver: DriverInterface = createMemoryDriver()) {
+export function createCursorDatabase(driver: DriverInterface = createInMemoryDriver()) {
 	const db = createDatabase({ driver, tables: { users: CURSOR_COLUMNS } })
 	return { db, users: db.table('users') }
 }
@@ -356,8 +356,8 @@ export async function seedCursorDatabase(driver?: DriverInterface) {
  * @param memory - The real Memory driver to expose
  * @returns A required-surface driver suitable for adding one test-specific hook
  */
-export function createMemoryAdapter(
-	memory: DriverInterface = createMemoryDriver(),
+export function createInMemoryAdapter(
+	memory: DriverInterface = createInMemoryDriver(),
 	overrides: Partial<DriverInterface> = {},
 ): DriverInterface {
 	return {
@@ -403,7 +403,7 @@ export function interceptStorage(
 	handlers: StorageHandlers,
 ): DriverInterface {
 	const intercepted = new InterceptedStorage(source, handlers)
-	return createMemoryAdapter(source, {
+	return createInMemoryAdapter(source, {
 		read: intercepted.read.bind(intercepted),
 		write: intercepted.write.bind(intercepted),
 		delete: intercepted.delete.bind(intercepted),
@@ -589,7 +589,7 @@ export function createRecordingDriver(aggregatesUndefined = false): {
 
 /** Owns the metadata state and observations of one reconciliation fixture. */
 export class ReconciliationFixture {
-	readonly #memory = createMemoryDriver()
+	readonly #memory = createInMemoryDriver()
 	readonly #driver: DriverInterface
 	readonly #metadataCalls: number[] = []
 	readonly #stampCalls: DriverMetadata[] = []
@@ -598,7 +598,7 @@ export class ReconciliationFixture {
 
 	constructor(options: ReconciliationDriverOptions) {
 		this.#stored = options.initial
-		this.#driver = createMemoryAdapter(this.#memory, {
+		this.#driver = createInMemoryAdapter(this.#memory, {
 			...(options.metadata ? { metadata: this.#metadata.bind(this) } : {}),
 			...(options.stamp ? { stamp: this.#stamp.bind(this) } : {}),
 			...(options.migrate ? { migrate: this.#migrate.bind(this) } : {}),
@@ -638,7 +638,7 @@ export class ReconciliationFixture {
 
 /** Owns the call observations of a native-hook dispatch fixture. */
 export class RecordingDriverFixture {
-	readonly #memory = createMemoryDriver()
+	readonly #memory = createInMemoryDriver()
 	readonly #driver: RecordingDriverInterface
 	readonly #undefined: boolean
 	readonly #records: QueryInput[] = []
@@ -647,7 +647,7 @@ export class RecordingDriverFixture {
 	constructor(aggregatesUndefined: boolean) {
 		this.#undefined = aggregatesUndefined
 		this.#driver = {
-			...createMemoryAdapter(this.#memory),
+			...createInMemoryAdapter(this.#memory),
 			plan: this.#planCall.bind(this),
 			records: this.#recordsCall.bind(this),
 			stream: this.#streamCall.bind(this),
@@ -806,8 +806,8 @@ export async function runPlannedTransaction<R>(
  * @returns The driver
  */
 export function createPlannedDriver(split: PlannedSplit = 'native'): DriverInterface {
-	const memory = createMemoryDriver()
-	const driver: DriverInterface = createMemoryAdapter(memory, {
+	const memory = createInMemoryDriver()
+	const driver: DriverInterface = createInMemoryAdapter(memory, {
 		plan: (_table, input) => splitPlannedRead(split, input),
 		records: (table, input) => readPlannedSplit(memory, table, input, split),
 		stream: (table, input) => streamPlannedSplit(memory, table, input, split),
@@ -826,8 +826,8 @@ export function createPlannedDriver(split: PlannedSplit = 'native'): DriverInter
  * @returns The driver
  */
 export function createCompleteDriver(): DriverInterface {
-	const memory = new MemoryDriver()
-	return createMemoryAdapter(memory, {
+	const memory = new InMemoryDriver()
+	return createInMemoryAdapter(memory, {
 		plan: (_table, input) => splitPlannedRead('native', input),
 		records: (table, input) => readPlannedSplit(memory, table, input, 'native'),
 		stream: (table, input) => streamPlannedSplit(memory, table, input, 'native'),
@@ -932,7 +932,7 @@ export async function transactionView(): Promise<{
 	readonly scope: TransactionScope
 	readonly driver: StorageInterface
 }> {
-	const driver = createMemoryDriver()
+	const driver = createInMemoryDriver()
 	await driver.open(tableSchemas('users'))
 	const scope = new TransactionScope()
 	return {
@@ -951,7 +951,7 @@ export async function transactionView(): Promise<{
 }
 
 export function contextFor(...names: readonly string[]): DatabaseContext {
-	const context = new DatabaseContext({ driver: createMemoryDriver(), tables: {} })
+	const context = new DatabaseContext({ driver: createInMemoryDriver(), tables: {} })
 	context.register(tableSchemas(...names))
 	return context
 }
@@ -1032,7 +1032,7 @@ export async function seedConstrainedUsers() {
 /** Seeds a real `rank` table spanning the parity helper's `below 10` boundary. */
 export async function seedRankRows() {
 	const db = createDatabase({
-		driver: createMemoryDriver(),
+		driver: createInMemoryDriver(),
 		tables: { rows: { id: stringShape(), rank: integerShape() } },
 	})
 	const rows = db.table('rows')
@@ -1081,7 +1081,7 @@ export type Users = Awaited<ReturnType<typeof seeded>>
 
 export async function createNestedPeopleTable() {
 	const db = createDatabase({
-		driver: createMemoryDriver(),
+		driver: createInMemoryDriver(),
 		tables: {
 			people: {
 				id: stringShape(),
@@ -1109,7 +1109,7 @@ export function createReferenceLeakingDriver(): DriverInterface {
 }
 
 export function createDescendingKeyDriver(): DriverInterface {
-	const inner = createMemoryDriver()
+	const inner = createInMemoryDriver()
 	return {
 		open: (tables) => inner.open(tables),
 		close: () => inner.close(),
@@ -1126,7 +1126,7 @@ export function createDescendingKeyDriver(): DriverInterface {
 }
 
 export function createMismatchedMetadataDriver(): DriverInterface {
-	const inner = createMemoryDriver()
+	const inner = createInMemoryDriver()
 	return {
 		open: (tables) => inner.open(tables),
 		close: () => inner.close(),
@@ -1161,7 +1161,7 @@ export function createDoublyBrokenDriver(): DriverInterface {
 }
 
 export function createCrashingDriver(): DriverInterface {
-	const inner = createMemoryDriver()
+	const inner = createInMemoryDriver()
 	return {
 		open: (tables) => inner.open(tables),
 		close: () => inner.close(),
@@ -1193,7 +1193,7 @@ export const MIGRATE_EVENTS: readonly MigrateEvent[] = ['migrate']
 
 /** Owns a physical-open fixture whose metadata becomes compatible on retry. */
 export class ReopenDriverFixture {
-	readonly #memory = createMemoryDriver()
+	readonly #memory = createInMemoryDriver()
 	#schema: readonly TableSchema[] = []
 	#metadata = 0
 	#opens = 0
@@ -1203,7 +1203,7 @@ export class ReopenDriverFixture {
 	}
 
 	get driver(): DriverInterface {
-		return createMemoryAdapter(this.#memory, {
+		return createInMemoryAdapter(this.#memory, {
 			open: this.#open.bind(this),
 			metadata: this.#readMetadata.bind(this),
 			async stamp() {},
@@ -1228,7 +1228,7 @@ export function userTable() {
 
 export async function createSeededUsersTable() {
 	const db = createDatabase({
-		driver: createMemoryDriver(),
+		driver: createInMemoryDriver(),
 		tables: { users: { id: stringShape(), name: stringShape(), age: integerShape() } },
 	})
 	const users = db.table('users')
@@ -1278,7 +1278,7 @@ export function createHostileMigration(
 
 /** Owns the reference leakage that the conformance fixtures deliberately expose. */
 export class ReferenceDriverFixture {
-	readonly #memory = createMemoryDriver()
+	readonly #memory = createInMemoryDriver()
 	readonly #stored = new Map<Key, Row>()
 	readonly #descending: boolean
 
@@ -1287,7 +1287,7 @@ export class ReferenceDriverFixture {
 	}
 
 	get driver(): DriverInterface {
-		return createMemoryAdapter(this.#memory, {
+		return createInMemoryAdapter(this.#memory, {
 			write: this.#write.bind(this),
 			read: this.#read.bind(this),
 			keys: this.#keys.bind(this),
@@ -1330,10 +1330,10 @@ export class ReferenceDriverFixture {
 
 /** Owns a Memory driver whose list insert applies each row in turn. */
 export class PartialBatchFixture {
-	readonly #memory = createMemoryDriver()
+	readonly #memory = createInMemoryDriver()
 
 	get driver(): DriverInterface {
-		return createMemoryAdapter(this.#memory, { insert: this.#insert.bind(this) })
+		return createInMemoryAdapter(this.#memory, { insert: this.#insert.bind(this) })
 	}
 
 	#insert(
@@ -1440,7 +1440,7 @@ export const DOOR_ROWS: readonly DoorRow[] = Object.freeze([
  * @param driver - The driver to record. Default: a fresh Memory driver
  * @returns The recorder and the seeded table
  */
-export async function createDoorTable(driver: DriverInterface = createMemoryDriver()): Promise<{
+export async function createDoorTable(driver: DriverInterface = createInMemoryDriver()): Promise<{
 	readonly recorder: StorageRecorder
 	readonly table: TableInterface<DoorRow>
 }> {
@@ -1963,7 +1963,7 @@ export const TEN_CONDITIONS: QueryInput = Object.freeze<QueryInput>({
 /** Represents the members of a published database build a bench drives. */
 export interface DatabaseModule {
 	readonly createDatabase: typeof createDatabase
-	readonly createMemoryDriver: typeof createMemoryDriver
+	readonly createInMemoryDriver: typeof createInMemoryDriver
 }
 
 /**
@@ -1977,7 +1977,9 @@ export interface DatabaseModule {
  * @returns True if both members are functions; false otherwise
  */
 export function isDatabaseModule(value: unknown): value is DatabaseModule {
-	return isRecord(value) && isFunction(value.createDatabase) && isFunction(value.createMemoryDriver)
+	return (
+		isRecord(value) && isFunction(value.createDatabase) && isFunction(value.createInMemoryDriver)
+	)
 }
 
 // ── Residual path fixtures ────────────────────────────────────────────────────
@@ -2101,7 +2103,7 @@ export async function* streamListedRows(rows: readonly Row[]): AsyncIterable<Row
  * @returns The driver; every member but `scan` reaches an unopened Memory driver
  */
 export function createListedStorage(rows: readonly Row[]): DriverInterface {
-	return createMemoryAdapter(createMemoryDriver(), { scan: () => streamListedRows(rows) })
+	return createInMemoryAdapter(createInMemoryDriver(), { scan: () => streamListedRows(rows) })
 }
 
 /**
@@ -2149,8 +2151,8 @@ export function createRewritingDriver(
 	value: unknown,
 	kept?: ReadonlySet<unknown>,
 ): DriverInterface {
-	const memory = createMemoryDriver()
-	return createMemoryAdapter(memory, {
+	const memory = createInMemoryDriver()
+	return createInMemoryAdapter(memory, {
 		scan: (table) => streamRewrittenRows(memory.scan(table), column, value, kept),
 	})
 }

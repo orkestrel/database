@@ -32,9 +32,9 @@ import { DriverIterator } from './DriverIterator.js'
  *
  * @example
  * ```ts
- * import { createMemoryDriver, DatabaseError, ScopedStorage } from '@orkestrel/database'
+ * import { createInMemoryDriver, DatabaseError, ScopedStorage } from '@orkestrel/database'
  *
- * const driver = createMemoryDriver()
+ * const driver = createInMemoryDriver()
  * await driver.open([{ name: 'users', primary: 'id', columns: [{ name: 'id', storage: 'text', optional: false, nullable: false }], indexes: [] }])
  * const settled = new AbortController()
  * const scoped = new ScopedStorage(driver, () => {

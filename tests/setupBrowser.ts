@@ -9,7 +9,7 @@ import type {
 	TableInterface,
 	TableSchema,
 } from '@src/core'
-import { compareValues, createDatabase, createMemoryDriver } from '@src/core'
+import { compareValues, createDatabase, createInMemoryDriver } from '@src/core'
 import { createIndexedDBDriver, deriveIndexedDBIndexName, readIndexNames } from '@src/browser'
 import type { IndexedDBCursorInterface, IndexedDBDatabaseInterface } from '@orkestrel/indexeddb'
 import { createIndexedDBDatabase, promisifyRequest } from '@orkestrel/indexeddb'
@@ -240,7 +240,7 @@ export const INDEXES: IndexMap = { users: [['age'], ['name'], ['rank']] }
 
 export function memoryDatabase(): DatabaseInterface<{ readonly users: typeof USERS }> {
 	return createDatabase({
-		driver: createMemoryDriver(),
+		driver: createInMemoryDriver(),
 		tables: { users: USERS },
 		indexes: INDEXES,
 	})

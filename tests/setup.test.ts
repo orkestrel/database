@@ -3,7 +3,7 @@ import { compileGuard, integerShape, stringShape } from '@orkestrel/contract'
 import {
 	CONFORMANCE_SCHEMA,
 	createDatabase,
-	createMemoryDriver,
+	createInMemoryDriver,
 	StreamPage,
 	streamRecordedRows,
 	tallyCalls,
@@ -35,7 +35,7 @@ import {
 	createHostileMetadata,
 	createHostileMigration,
 	createListedStorage,
-	createMemoryAdapter,
+	createInMemoryAdapter,
 	createMismatchedMetadataDriver,
 	createNestedPeopleTable,
 	createPartialBatchDriver,
@@ -171,7 +171,7 @@ describe('userRows', () => {
 
 describe('tableSchemas', () => {
 	it('declares scan-only schemas a real driver readies under each named table', async () => {
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		await driver.open(tableSchemas('users', 'posts'))
 		await driver.insert('users', 'u1', { id: 'u1' })
 		await driver.insert('posts', 'p1', { id: 'p1' })
@@ -181,7 +181,7 @@ describe('tableSchemas', () => {
 	})
 
 	it('readies only the named tables, so an undeclared name is refused', async () => {
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		await driver.open(tableSchemas('users'))
 		await expect(driver.keys('posts')).rejects.toMatchObject({ code: 'NOT_FOUND' })
 		await driver.close()
@@ -286,7 +286,7 @@ describe('CURSOR_COLUMNS', () => {
 
 describe('createCursorDatabase', () => {
 	it('stores its rows in the caller-supplied driver', async () => {
-		const memory = createMemoryDriver()
+		const memory = createInMemoryDriver()
 		const { users } = createCursorDatabase(memory)
 		await users.set(CURSOR_ROWS)
 		expect(await memory.read('users', 'u2')).toEqual({
@@ -308,10 +308,10 @@ describe('seedCursorDatabase', () => {
 	})
 })
 
-describe('createMemoryAdapter', () => {
+describe('createInMemoryAdapter', () => {
 	it('exposes only the required primitives, hiding the memory driver optional hooks', () => {
-		const memory = createMemoryDriver()
-		const adapter = createMemoryAdapter(memory)
+		const memory = createInMemoryDriver()
+		const adapter = createInMemoryAdapter(memory)
 		expect(typeof memory.migrate).toBe('function')
 		expect(typeof memory.metadata).toBe('function')
 		expect(typeof memory.stamp).toBe('function')
@@ -322,8 +322,8 @@ describe('createMemoryAdapter', () => {
 	})
 
 	it('delegates every exposed primitive to the driver it wraps', async () => {
-		const memory = createMemoryDriver()
-		const adapter = createMemoryAdapter(memory)
+		const memory = createInMemoryDriver()
+		const adapter = createInMemoryAdapter(memory)
 		await adapter.open(tableSchemas('users'))
 		await adapter.write('users', 'u1', { id: 'u1' })
 		await adapter.insert('users', 'u2', { id: 'u2' })
@@ -445,7 +445,7 @@ describe('createRecordingDriver', () => {
 
 describe('interceptStorage', () => {
 	it('hands every keyed call to its handler as a list, and forwards an unhandled member', async () => {
-		const memory = createMemoryDriver()
+		const memory = createInMemoryDriver()
 		await memory.open(tableSchemas('users'))
 		const writes = createRecorder<[keys: readonly Key[]]>()
 		const driver = interceptStorage(memory, {
@@ -513,7 +513,7 @@ describe('createDoorTable', () => {
 		const { recorder, table } = await createDoorTable()
 		expect(await table.keys()).toEqual(DOOR_ROWS.map((row) => row.id))
 		expect(tallyCalls(recorder.calls, 'write')).toEqual({ calls: 1, keys: 2, rows: 0 })
-		const memory = createMemoryDriver()
+		const memory = createInMemoryDriver()
 		const handed = await createDoorTable(memory)
 		expect(handed.recorder.source).toBe(memory)
 	})
@@ -552,7 +552,7 @@ describe('captureRefusal and readIllFormedText', () => {
 describe('ScanGate', () => {
 	it('holds a scan until it is released and reports the start first', async () => {
 		const gate = new ScanGate()
-		const memory = createMemoryDriver()
+		const memory = createInMemoryDriver()
 		await memory.open(tableSchemas('users'))
 		await memory.write('users', 'a', { id: 'a' })
 		const rows = collect(gate.scan(memory.scan('users')))
@@ -568,7 +568,7 @@ describe('ScanGate', () => {
 
 describe('FormStorage and streamThenFail', () => {
 	it('logs the form of each keyed call and forwards it', async () => {
-		const memory = createMemoryDriver()
+		const memory = createInMemoryDriver()
 		await memory.open(tableSchemas('users'))
 		const storage = new FormStorage(memory)
 		await storage.write('users', 'a', { id: 'a' })
@@ -605,16 +605,16 @@ describe('buildBenchRows and isDatabaseModule', () => {
 	})
 
 	it('admits a module whose two members are functions, and nothing else', () => {
-		expect(isDatabaseModule({ createDatabase, createMemoryDriver })).toBe(true)
+		expect(isDatabaseModule({ createDatabase, createInMemoryDriver })).toBe(true)
 		expect(isDatabaseModule({ createDatabase })).toBe(false)
-		expect(isDatabaseModule({ createDatabase, createMemoryDriver: 'x' })).toBe(false)
+		expect(isDatabaseModule({ createDatabase, createInMemoryDriver: 'x' })).toBe(false)
 		expect(isDatabaseModule(null)).toBe(false)
 	})
 })
 
 describe('planned, complete, and refusing drivers', () => {
 	it('splits planned reads, journals planned transactions, and creates complete/refusing drivers', async () => {
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		await seedConformanceRows(driver)
 		const keys = await driver.keys('users')
 		expect(keys.length).toBeGreaterThan(0)
@@ -771,7 +771,7 @@ describe('table, schema, recording, broken-driver, and bench helpers', () => {
 	})
 
 	it('instantiates and exercises setup fixture classes directly', async () => {
-		const memory = createMemoryDriver()
+		const memory = createInMemoryDriver()
 		await memory.open(tableSchemas('users'))
 		const intercepted = new InterceptedStorage(memory, {
 			read: async () => [{ id: 'intercepted' }],

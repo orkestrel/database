@@ -1,9 +1,9 @@
 import type { Migration, TableSchema } from '@src/core'
 import {
 	conformDriver,
-	createMemoryDriver,
+	createInMemoryDriver,
 	isDatabaseError,
-	MemoryDriver,
+	InMemoryDriver,
 	planMigration,
 	StorageJournal,
 } from '@src/core'
@@ -21,22 +21,22 @@ import {
 // The shared driver-conformance battery over this backend. `conformDriver` (`@src/core`) owns the
 // schema, the required-primitive checks, and the presence-gated optional-hook coverage (migrate /
 // stream / transaction); each backend suite registers its own case.
-describe('driver conformance — MemoryDriver', () => {
+describe('driver conformance — InMemoryDriver', () => {
 	it('conforms to DriverInterface', async () => {
-		await expect(conformDriver(() => createMemoryDriver())).resolves.toBeUndefined()
+		await expect(conformDriver(() => createInMemoryDriver())).resolves.toBeUndefined()
 	})
 })
 
-describe('MemoryDriver', () => {
+describe('InMemoryDriver', () => {
 	it('readies the named tables on open (a scan returns nothing, not an error)', async () => {
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		await driver.open(tableSchemas('users', 'posts'))
 		expect(await driver.keys('users')).toEqual([])
 		expect(await collect(driver.scan('posts'))).toEqual([])
 	})
 
 	it('reads back what it writes, and misses return undefined / false', async () => {
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		await driver.open(tableSchemas('t'))
 		await driver.write('t', 'a', { id: 'a', n: 1 })
 		expect(await driver.read('t', 'a')).toEqual({ id: 'a', n: 1 })
@@ -47,7 +47,7 @@ describe('MemoryDriver', () => {
 	})
 
 	it('binds the authoritative key into a custom primary on write and insert', async () => {
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		const posts: TableSchema = {
 			name: 'posts',
 			primary: 'slug',
@@ -65,7 +65,7 @@ describe('MemoryDriver', () => {
 	})
 
 	it('rejects raw operations against undeclared tables', async () => {
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		await driver.open(tableSchemas('users'))
 		await expect(driver.write('missing', 'a', { id: 'a' })).rejects.toMatchObject({
 			code: 'NOT_FOUND',
@@ -77,7 +77,7 @@ describe('MemoryDriver', () => {
 	})
 
 	it('rejects pre-aborted point mutations without changing rows', async () => {
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		await driver.open(tableSchemas('t'))
 		await driver.write('t', 'a', { id: 'a', n: 1 })
 		const controller = new AbortController()
@@ -95,7 +95,7 @@ describe('MemoryDriver', () => {
 	})
 
 	it('accepts one of two simultaneous same-key inserts atomically', async () => {
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		await driver.open(tableSchemas('t'))
 		const outcomes = await Promise.allSettled([
 			driver.insert('t', 'a', { id: 'a', n: 1 }),
@@ -109,7 +109,7 @@ describe('MemoryDriver', () => {
 	})
 
 	it('lists keys and scans every row', async () => {
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		await driver.open(tableSchemas('t'))
 		await driver.write('t', 'a', { id: 'a' })
 		await driver.write('t', 'b', { id: 'b' })
@@ -124,7 +124,7 @@ describe('MemoryDriver', () => {
 		// order (guides/src/database.md). Writing OUT of key order must NOT leak Map
 		// insertion order — the reference driver sorts by the core total order, so it
 		// agrees with the SQLite (ORDER BY) and IndexedDB (key-ranged) backends.
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		await driver.open(tableSchemas('t'))
 		await driver.write('t', 'c', { id: 'c' })
 		await driver.write('t', 'a', { id: 'a' })
@@ -136,7 +136,7 @@ describe('MemoryDriver', () => {
 	it('orders numeric keys numerically (not lexicographically)', async () => {
 		// The core total order ranks number < string and sorts numbers naturally, so
 		// 2 precedes 10 — matching how a numeric primary key sorts on a native backend.
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		await driver.open(tableSchemas('t'))
 		await driver.write('t', 10, { id: 10 })
 		await driver.write('t', 2, { id: 2 })
@@ -146,7 +146,7 @@ describe('MemoryDriver', () => {
 	})
 
 	it('isolates stored rows from caller mutation (copy in, copy out)', async () => {
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		await driver.open(tableSchemas('t'))
 		const input = { id: 'a', n: 1 }
 		await driver.write('t', 'a', input)
@@ -158,7 +158,7 @@ describe('MemoryDriver', () => {
 	})
 
 	it('deep-isolates NESTED fields from caller mutation (copy in, copy out)', async () => {
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		await driver.open(tableSchemas('t'))
 		const input = { id: 'a', meta: { tags: ['x'], deep: { flag: true } } }
 		await driver.write('t', 'a', input)
@@ -178,7 +178,7 @@ describe('MemoryDriver', () => {
 	})
 
 	it('retains native structured-clone isolation for non-JSON row values', async () => {
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		await driver.open(tableSchemas('t'))
 		const bytes = new Uint8Array([1, 2, 3])
 		const blob = new Blob(['row'])
@@ -206,7 +206,7 @@ describe('MemoryDriver', () => {
 
 	describe('batches', () => {
 		it('reads a key list in its order, with undefined for each miss', async () => {
-			const driver = createMemoryDriver()
+			const driver = createInMemoryDriver()
 			await driver.open(tableSchemas('users'))
 			await driver.write('users', 'u1', { id: 'u1', n: 1 })
 			await driver.write('users', 'u2', { id: 'u2', n: 2 })
@@ -218,7 +218,7 @@ describe('MemoryDriver', () => {
 		})
 
 		it('writes every listed row at the key of its position', async () => {
-			const driver = createMemoryDriver()
+			const driver = createInMemoryDriver()
 			await driver.open(tableSchemas('users'))
 			await driver.write(
 				'users',
@@ -235,7 +235,7 @@ describe('MemoryDriver', () => {
 		})
 
 		it('writes no listed row when a final row cannot be stored', async () => {
-			const driver = createMemoryDriver()
+			const driver = createInMemoryDriver()
 			await driver.open(tableSchemas('users'))
 			await expect(
 				driver.write('users', ['u1', 'u2'], [{ id: 'u1' }, { id: 'u2', run: () => 'unclonable' }]),
@@ -244,7 +244,7 @@ describe('MemoryDriver', () => {
 		})
 
 		it('inserts no listed row when the final member conflicts', async () => {
-			const driver = createMemoryDriver()
+			const driver = createInMemoryDriver()
 			await driver.open(tableSchemas('users'))
 			await driver.write('users', 'u1', { id: 'u1', n: 1 })
 			await expect(
@@ -254,7 +254,7 @@ describe('MemoryDriver', () => {
 		})
 
 		it('inserts no listed row when the batch repeats a key', async () => {
-			const driver = createMemoryDriver()
+			const driver = createInMemoryDriver()
 			await driver.open(tableSchemas('users'))
 			await expect(
 				driver.insert('users', ['u2', 'u2'], [{ id: 'u2' }, { id: 'u2' }]),
@@ -263,7 +263,7 @@ describe('MemoryDriver', () => {
 		})
 
 		it('deletes a key list, reporting true for the first occurrence of each stored key', async () => {
-			const driver = createMemoryDriver()
+			const driver = createInMemoryDriver()
 			await driver.open(tableSchemas('users'))
 			await driver.write('users', ['u1', 'u2'], [{ id: 'u1' }, { id: 'u2' }])
 			expect(await driver.delete('users', ['u1', 'missing', 'u1'])).toEqual([true, false, false])
@@ -271,7 +271,7 @@ describe('MemoryDriver', () => {
 		})
 
 		it('refuses lists of different lengths ahead of any write', async () => {
-			const driver = createMemoryDriver()
+			const driver = createInMemoryDriver()
 			await driver.open(tableSchemas('users'))
 			await expect(driver.write('users', ['u1', 'u2'], [{ id: 'u1' }])).rejects.toMatchObject({
 				code: 'VALIDATION',
@@ -281,7 +281,7 @@ describe('MemoryDriver', () => {
 		})
 	})
 	it('declares no plan and no stream, so the core answers every read over scan', () => {
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		expect(driver.plan).toBeUndefined()
 		expect(driver.stream).toBeUndefined()
 		expect(driver.records).toBeUndefined()
@@ -289,14 +289,14 @@ describe('MemoryDriver', () => {
 
 	describe('migrate', () => {
 		it('applies a table.add step by creating the table', async () => {
-			const driver = createMemoryDriver()
+			const driver = createInMemoryDriver()
 			const plan = planMigration([], tableSchemas('users'))
 			await driver.migrate?.({ plan })
 			expect(await driver.keys('users')).toEqual([])
 		})
 
 		it('applies a table.remove step by dropping the table and its rows', async () => {
-			const driver = createMemoryDriver()
+			const driver = createInMemoryDriver()
 			await driver.open(tableSchemas('users'))
 			await driver.write('users', 'a', { id: 'a' })
 			const plan = planMigration(tableSchemas('users'), [])
@@ -306,7 +306,7 @@ describe('MemoryDriver', () => {
 		})
 
 		it('applies a column.remove step by stripping the field from every stored row', async () => {
-			const driver = createMemoryDriver()
+			const driver = createInMemoryDriver()
 			const before: TableSchema = {
 				name: 'users',
 				primary: 'id',
@@ -332,14 +332,14 @@ describe('MemoryDriver', () => {
 		})
 
 		it('throws a MIGRATION DatabaseError when a step references an unknown table', async () => {
-			const driver = createMemoryDriver()
+			const driver = createInMemoryDriver()
 			const plan = planMigration(tableSchemas('missing'), [])
 			const error = await driver.migrate?.({ plan }).catch((caught: unknown) => caught)
 			expect(isDatabaseError(error) ? error.code : 'not-database').toBe('MIGRATION')
 		})
 
 		it('rolls back rows and metadata when a later migration step fails', async () => {
-			const driver = createMemoryDriver()
+			const driver = createInMemoryDriver()
 			await driver.open(tableSchemas('users'))
 			await driver.write('users', 'a', { id: 'a', legacy: true })
 			const before = { version: 1, schema: tableSchemas('users') }
@@ -360,7 +360,7 @@ describe('MemoryDriver', () => {
 		})
 
 		it('owns metadata before publishing migrated rows', async () => {
-			const driver = createMemoryDriver()
+			const driver = createInMemoryDriver()
 			await driver.open(tableSchemas('users'))
 			await driver.write('users', 'a', { id: 'a', legacy: true })
 			const before = { version: 1, schema: tableSchemas('users') }
@@ -381,7 +381,7 @@ describe('MemoryDriver', () => {
 		})
 
 		it('publishes a migration-owned metadata snapshot', async () => {
-			const driver = createMemoryDriver()
+			const driver = createInMemoryDriver()
 			await driver.open(tableSchemas('users'))
 			const schema = [...tableSchemas('users')]
 			const metadata = { version: 2, schema }
@@ -397,7 +397,7 @@ describe('MemoryDriver', () => {
 		})
 
 		it('accepts reorder-only migration metadata while retaining canonical runtime schema', async () => {
-			const driver = createMemoryDriver()
+			const driver = createInMemoryDriver()
 			const canonical = tableSchemas('users', 'posts')
 			await driver.open(canonical)
 			const reordered = [...canonical].reverse()
@@ -410,7 +410,7 @@ describe('MemoryDriver', () => {
 		})
 
 		it('rejects an unsafe required column before rows, schema, or metadata change', async () => {
-			const driver = createMemoryDriver()
+			const driver = createInMemoryDriver()
 			const before = tableSchemas('users')
 			await driver.open(before)
 			await driver.write('users', 'u1', { id: 'u1' })
@@ -446,7 +446,7 @@ describe('MemoryDriver', () => {
 
 	describe('metadata / stamp', () => {
 		it('snapshots stamp input and returns distinct deeply frozen copies', async () => {
-			const driver = createMemoryDriver()
+			const driver = createInMemoryDriver()
 			expect(await driver.metadata?.()).toBeUndefined()
 			const schema = [...tableSchemas('users')]
 			const metadata = { version: 3, schema }
@@ -472,9 +472,9 @@ describe('MemoryDriver', () => {
 	})
 })
 
-describe('MemoryDriver — key order across key-set changes', () => {
+describe('InMemoryDriver — key order across key-set changes', () => {
 	it('orders a key a write adds after the order was read', async () => {
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		await driver.open(tableSchemas('t'))
 		await driver.write('t', ['d', 'b'], [{ id: 'd' }, { id: 'b' }])
 		expect(await driver.keys('t')).toEqual(['b', 'd'])
@@ -491,7 +491,7 @@ describe('MemoryDriver — key order across key-set changes', () => {
 	})
 
 	it('orders a new key a batch writes beside an existing one', async () => {
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		await driver.open(tableSchemas('t'))
 		await driver.write('t', ['b', 'd'], [{ id: 'b' }, { id: 'd' }])
 		expect(await driver.keys('t')).toEqual(['b', 'd'])
@@ -500,7 +500,7 @@ describe('MemoryDriver — key order across key-set changes', () => {
 	})
 
 	it('orders a key an insert adds after the order was read', async () => {
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		await driver.open(tableSchemas('t'))
 		await driver.insert('t', ['d', 'b'], [{ id: 'd' }, { id: 'b' }])
 		expect(await driver.keys('t')).toEqual(['b', 'd'])
@@ -509,7 +509,7 @@ describe('MemoryDriver — key order across key-set changes', () => {
 	})
 
 	it('drops a deleted key from the order it read', async () => {
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		await driver.open(tableSchemas('t'))
 		await driver.write('t', ['a', 'b', 'c'], [{ id: 'a' }, { id: 'b' }, { id: 'c' }])
 		expect(await driver.keys('t')).toEqual(['a', 'b', 'c'])
@@ -520,7 +520,7 @@ describe('MemoryDriver — key order across key-set changes', () => {
 	})
 
 	it('reads no key a clear removed', async () => {
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		await driver.open(tableSchemas('t'))
 		await driver.write('t', ['a', 'b'], [{ id: 'a' }, { id: 'b' }])
 		expect(await driver.keys('t')).toEqual(['a', 'b'])
@@ -531,7 +531,7 @@ describe('MemoryDriver — key order across key-set changes', () => {
 	})
 
 	it('keeps the order of an overwrite and scans its written row', async () => {
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		await driver.open([
 			{
 				name: 't',
@@ -563,7 +563,7 @@ describe('MemoryDriver — key order across key-set changes', () => {
 	})
 
 	it('orders the keys of a migrated table and a key written after it', async () => {
-		const driver = new MemoryDriver()
+		const driver = new InMemoryDriver()
 		await driver.open(tableSchemas('t'))
 		await driver.write('t', ['b', 'a'], [{ id: 'b' }, { id: 'a' }])
 		expect(await driver.keys('t')).toEqual(['a', 'b'])
@@ -586,7 +586,7 @@ describe('MemoryDriver — key order across key-set changes', () => {
 	})
 
 	it('returns a distinct key list from each call', async () => {
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		await driver.open(tableSchemas('t'))
 		await driver.write('t', ['b', 'a'], [{ id: 'b' }, { id: 'a' }])
 		const first = await driver.keys('t')
@@ -595,11 +595,11 @@ describe('MemoryDriver — key order across key-set changes', () => {
 	})
 })
 
-describe('MemoryDriver — empty lists', () => {
+describe('InMemoryDriver — empty lists', () => {
 	it.for(EMPTY_STORAGE_CASES)(
 		'answers an empty $member list and touches no row',
 		async ({ run, expected }) => {
-			const { recorder, db } = createRecordedUsers(createMemoryDriver())
+			const { recorder, db } = createRecordedUsers(createInMemoryDriver())
 			try {
 				await db.open()
 				const { value, calls } = await recorder.measure(() => run(recorder.driver))
@@ -614,7 +614,7 @@ describe('MemoryDriver — empty lists', () => {
 	it.for(EMPTY_STORAGE_CASES)(
 		'answers an empty $member list through the journal and restores nothing',
 		async ({ run, expected }) => {
-			const { recorder, db } = createRecordedUsers(createMemoryDriver())
+			const { recorder, db } = createRecordedUsers(createInMemoryDriver())
 			try {
 				await db.open()
 				const journal = new StorageJournal(recorder.driver)
@@ -634,7 +634,7 @@ describe('MemoryDriver — empty lists', () => {
 	it.for(EMPTY_TABLE_CASES)(
 		'answers `Table.$member` of an empty list and touches no row',
 		async ({ run, expected }) => {
-			const { recorder, db, users } = createRecordedUsers(createMemoryDriver())
+			const { recorder, db, users } = createRecordedUsers(createInMemoryDriver())
 			try {
 				await db.open()
 				const { value, calls } = await recorder.measure(() => run(users))

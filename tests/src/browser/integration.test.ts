@@ -14,13 +14,13 @@ import { deleteDatabase, mintDatabase } from '../../setupBrowser.js'
 
 // Cross-backend PARITY suite — the enduring regression net proving the
 // IndexedDB driver (narrow-then-refine over `src/browser`, real Chromium) returns
-// byte-identical query results to the reference `MemoryDriver` (the pure core
+// byte-identical query results to the reference `InMemoryDriver` (the pure core
 // engine over a scan), across every clause operator, ordering, paging, and
 // aggregate the public `Table` / `Query` surface exposes. Data-driven: one
 // shared fixture + two CASES tables (row-returning and scalar-returning), each
 // run against both backends and compared.
 
-describe('cross-backend parity — MemoryDriver vs IndexedDBDriver', () => {
+describe('cross-backend parity — InMemoryDriver vs IndexedDBDriver', () => {
 	const name = new DatabaseFixture<string>()
 	const memory = new DatabaseFixture<DatabaseInterface<{ readonly users: typeof USERS }>>()
 	const indexedDB = new DatabaseFixture<DatabaseInterface<{ readonly users: typeof USERS }>>()

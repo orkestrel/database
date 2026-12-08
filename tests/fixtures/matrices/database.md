@@ -4,7 +4,7 @@ How does a `Database` transition across lifecycle states and driver outcomes?
 
 ## Reading
 
-Each rule reads `from`, `event`, `driver`, and `kind`, concluding the next `to` state and settled `error` code across `MemoryDriver`, `JSONDriver`, and `SQLiteDriver`.
+Each rule reads `from`, `event`, `driver`, and `kind`, concluding the next `to` state and settled `error` code across `InMemoryDriver`, `JSONDriver`, and `SQLiteDriver`.
 
 ## Axes
 

@@ -1,6 +1,6 @@
 import { basename, dirname, join, posix } from 'node:path'
 import { createJSONDriver, createSQLiteDriver } from '@src/server'
-import { createMemoryDriver, CONFORMANCE_ROWS } from '@src/core'
+import { createInMemoryDriver, CONFORMANCE_ROWS } from '@src/core'
 import { describe, expect, it } from 'vitest'
 import { existsSync, readFileSync } from 'node:fs'
 import { captureError, createTeardown, requireValue } from '@orkestrel/test'
@@ -788,7 +788,7 @@ describe('tempDatabasePath', () => {
 
 describe('replaceTransactionFailure', () => {
 	it('refuses a driver carrying no native transaction', () => {
-		expect(() => replaceTransactionFailure(createMemoryDriver(), new Error('unused'))).toThrow(
+		expect(() => replaceTransactionFailure(createInMemoryDriver(), new Error('unused'))).toThrow(
 			/Expected a native transaction driver/,
 		)
 	})
@@ -1085,9 +1085,9 @@ describe('readChangeCounter, databasePath, and rejectPhysicalOpen', () => {
 })
 
 describe('SQLite query and aggregate collection helpers', () => {
-	it('collects matching ids and aggregates across MemoryDriver and SQLiteDriver', async () => {
+	it('collects matching ids and aggregates across InMemoryDriver and SQLiteDriver', async () => {
 		const sqlite = createSQLiteDriver({ path: ':memory:' })
-		const memory = createMemoryDriver()
+		const memory = createInMemoryDriver()
 		try {
 			await sqlite.open(SQLITE_SCHEMA)
 			await memory.open(SQLITE_SCHEMA)

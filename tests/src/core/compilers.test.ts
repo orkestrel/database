@@ -5,7 +5,7 @@ import {
 	computeAggregate,
 	conformDriver,
 	CONFORMANCE_SCHEMA,
-	createMemoryDriver,
+	createInMemoryDriver,
 	isDatabaseError,
 	planMigration,
 	projectMigrationSchema,
@@ -28,7 +28,7 @@ import {
 	createDescendingKeyDriver,
 	createDoublyBrokenDriver,
 	createListedStorage,
-	createMemoryAdapter,
+	createInMemoryAdapter,
 	createMismatchedMetadataDriver,
 	createPartialBatchDriver,
 	createPlannedDriver,
@@ -376,7 +376,7 @@ describe('computeAggregate', () => {
 
 describe('streamPlannedRows', () => {
 	it('applies the residual conditions and page over scan for a storage without plan', async () => {
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		await seedConformanceRows(driver)
 		const rows = await Array.fromAsync(
 			streamPlannedRows(
@@ -413,7 +413,7 @@ describe('streamPlannedRows', () => {
 	})
 
 	it('propagates a step that throws after a pull and closes the source', async () => {
-		const recorder = new StorageRecorder(createMemoryDriver())
+		const recorder = new StorageRecorder(createInMemoryDriver())
 		await seedConformanceRows(recorder.driver)
 		const steps: number[] = []
 		const failure = await captureFailure(() =>
@@ -432,7 +432,7 @@ describe('streamPlannedRows', () => {
 describe('readPlannedRows, readPlannedAggregate, and scanPlans', () => {
 	it('answers a planned read and a scan-only read alike', async () => {
 		const planned = createPlannedDriver()
-		const memory = createMemoryDriver()
+		const memory = createInMemoryDriver()
 		for (const driver of [planned, memory]) {
 			await driver.open(CONFORMANCE_SCHEMA)
 			await seedConformanceUsers(driver)
@@ -462,7 +462,7 @@ describe('readPlannedRows, readPlannedAggregate, and scanPlans', () => {
 
 describe('readPlannedRows — the read procedure Table runs', () => {
 	it('stops the residual stream at offset + limit matches, as Table.records does', async () => {
-		const recorder = new StorageRecorder(createMemoryDriver())
+		const recorder = new StorageRecorder(createInMemoryDriver())
 		await recorder.driver.open(CONFORMANCE_SCHEMA)
 		await seedConformanceUsers(recorder.driver)
 		const input = { conditions: [buildCondition('age', 'above', [30])], limit: 1 }
@@ -504,7 +504,7 @@ describe('readPlannedRows — a residual order holds only its page', () => {
 	})
 
 	it('reads no row for a zero limit', async () => {
-		const recorder = new StorageRecorder(createMemoryDriver())
+		const recorder = new StorageRecorder(createInMemoryDriver())
 		await seedConformanceRows(recorder.driver)
 		const { value, calls } = await recorder.measure(() =>
 			readPlannedRows(recorder.driver, 'users', { ...page, limit: 0 }),
@@ -514,7 +514,7 @@ describe('readPlannedRows — a residual order holds only its page', () => {
 	})
 
 	it('refuses an invalid page', async () => {
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		await seedConformanceRows(driver)
 		await expect(readPlannedRows(driver, 'users', { ...page, limit: -1 })).rejects.toMatchObject({
 			code: 'VALIDATION',
@@ -537,7 +537,7 @@ describe('readPlannedRows — a predicate', () => {
 	})
 
 	it('pages after the predicate and the residual conditions when no order is residual', async () => {
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		await seedConformanceRows(driver)
 		const read = await readPlannedRows(
 			driver,
@@ -582,7 +582,7 @@ describe('readPlannedAggregate — a residual aggregate folds each row as it str
 
 describe('conformDriver', () => {
 	it('resolves for a conformant driver (the reference memory driver)', async () => {
-		await expect(conformDriver(() => createMemoryDriver())).resolves.toBeUndefined()
+		await expect(conformDriver(() => createInMemoryDriver())).resolves.toBeUndefined()
 	})
 
 	it('rejects with a CONFORMANCE DatabaseError when read violates copy-out isolation', async () => {
@@ -605,7 +605,7 @@ describe('conformDriver', () => {
 describe('scanDriver', () => {
 	it('yields no findings for a conformant driver (the reference memory driver)', async () => {
 		const findings: unknown[] = []
-		for await (const finding of scanDriver(() => createMemoryDriver())) findings.push(finding)
+		for await (const finding of scanDriver(() => createInMemoryDriver())) findings.push(finding)
 		expect(findings).toEqual([])
 	})
 
@@ -629,7 +629,7 @@ describe('scanDriver', () => {
 	it('yields a finding when a driver throws a value that no message can render', async () => {
 		const reason: object = Object.create(null)
 		const findings = await auditDriver(() =>
-			createMemoryAdapter(createMemoryDriver(), { open: () => Promise.reject(reason) }),
+			createInMemoryAdapter(createInMemoryDriver(), { open: () => Promise.reject(reason) }),
 		)
 		expect(findings[0]).toEqual({
 			check: 'open-close',
@@ -676,9 +676,9 @@ describe('scanDriver', () => {
 		}
 		expect(findings).toContain('metadata-fresh')
 
-		// And the reference MemoryDriver — which implements metadata/stamp — passes cleanly.
+		// And the reference InMemoryDriver — which implements metadata/stamp — passes cleanly.
 		const clean: string[] = []
-		for await (const finding of scanDriver(() => createMemoryDriver())) clean.push(finding.check)
+		for await (const finding of scanDriver(() => createInMemoryDriver())) clean.push(finding.check)
 		expect(clean.some((check) => check.startsWith('metadata'))).toBe(false)
 	})
 
@@ -689,9 +689,9 @@ describe('scanDriver', () => {
 		}
 		expect(findings).toEqual(['batch-atomic'])
 
-		// And the reference MemoryDriver applies a batch whole and passes cleanly.
+		// And the reference InMemoryDriver applies a batch whole and passes cleanly.
 		const clean: string[] = []
-		for await (const finding of scanDriver(() => createMemoryDriver())) clean.push(finding.check)
+		for await (const finding of scanDriver(() => createInMemoryDriver())) clean.push(finding.check)
 		expect(clean).toEqual([])
 	})
 })
@@ -732,7 +732,7 @@ describe('scanDriver — the plan phase', () => {
 
 describe('auditDriver', () => {
 	it('returns an empty array for a conformant driver (the reference memory driver)', async () => {
-		await expect(auditDriver(() => createMemoryDriver())).resolves.toEqual([])
+		await expect(auditDriver(() => createInMemoryDriver())).resolves.toEqual([])
 	})
 
 	it('reports BOTH violations of a driver breaking two independent invariants', async () => {

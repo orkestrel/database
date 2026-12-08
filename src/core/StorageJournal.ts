@@ -23,9 +23,9 @@ import { applyKeys, buildBatch } from './helpers.js'
  *
  * @example
  * ```ts
- * import { createMemoryDriver, StorageJournal } from '@orkestrel/database'
+ * import { createInMemoryDriver, StorageJournal } from '@orkestrel/database'
  *
- * const driver = createMemoryDriver()
+ * const driver = createInMemoryDriver()
  * await driver.open([{ name: 'users', primary: 'id', columns: [{ name: 'id', storage: 'text', optional: false, nullable: false }], indexes: [] }])
  * await driver.write('users', 'u1', { id: 'u1', name: 'Ada' })
  * const journal = new StorageJournal(driver)

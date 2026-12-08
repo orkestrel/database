@@ -72,7 +72,7 @@ await new GuideCommand({
 		compareValues,
 		computeAggregate,
 		createDatabase,
-		createMemoryDriver,
+		createInMemoryDriver,
 		equalsValue,
 		extractKey,
 		filterRows,
@@ -303,10 +303,10 @@ await new GuideCommand({
 				label: 'a stale database option key',
 				line: 7,
 				source: [
-					"import { createDatabase, createMemoryDriver } from '@orkestrel/database'",
+					"import { createDatabase, createInMemoryDriver } from '@orkestrel/database'",
 					"import { stringShape } from '@orkestrel/contract'",
 					'createDatabase({',
-					'\tdriver: createMemoryDriver(),',
+					'\tdriver: createInMemoryDriver(),',
 					'\ttables: { users: { id: stringShape() } },',
 					"\tkeys: { users: 'id' },",
 					'})',
@@ -330,10 +330,10 @@ await new GuideCommand({
 				label: 'a nonexistent public method',
 				line: 8,
 				source: [
-					"import { createDatabase, createMemoryDriver } from '@orkestrel/database'",
+					"import { createDatabase, createInMemoryDriver } from '@orkestrel/database'",
 					"import { stringShape } from '@orkestrel/contract'",
 					'const database = createDatabase({',
-					'\tdriver: createMemoryDriver(),',
+					'\tdriver: createInMemoryDriver(),',
 					'\ttables: { users: { id: stringShape() } },',
 					'})',
 					'database.connect()',
@@ -449,7 +449,7 @@ await new GuideCommand({
 		})
 
 		it('`auditDriver` resolves an empty finding list for a conformant driver (guides/database.md:1770-1771)', async () => {
-			const findings = await auditDriver(() => createMemoryDriver())
+			const findings = await auditDriver(() => createInMemoryDriver())
 			expect(findings).toEqual([])
 		})
 
@@ -548,7 +548,7 @@ await new GuideCommand({
 	describe('flagship fences: the database stack', () => {
 		it('reports the default and the overridden primary column (guides/database.md:891-892)', () => {
 			const db = createDatabase({
-				driver: createMemoryDriver(),
+				driver: createInMemoryDriver(),
 				name: 'app',
 				tables: {
 					users: {
@@ -569,7 +569,7 @@ await new GuideCommand({
 
 		it('repairs a numeric string before the write, refuses the bare write, and refuses an undeclared column (guides/database.md § Admission through the contract)', async () => {
 			const db: DatabaseInterface = createDatabase({
-				driver: createMemoryDriver(),
+				driver: createInMemoryDriver(),
 				tables: {
 					users: {
 						id: stringShape(),
@@ -600,13 +600,13 @@ await new GuideCommand({
 
 		it('mints a fresh key and honours the configured generator (guides/database.md:1798, :1805)', async () => {
 			const db = createDatabase({
-				driver: createMemoryDriver(),
+				driver: createInMemoryDriver(),
 				tables: { posts: { id: optionalShape(stringShape()), title: stringShape() } },
 			})
 			const minted = await db.table('posts').set({ title: 'Hello' })
 			expect(typeof minted).toBe('string')
 			const numbered = createDatabase({
-				driver: createMemoryDriver(),
+				driver: createInMemoryDriver(),
 				tables: { events: { id: optionalShape(integerShape()), name: stringShape() } },
 				generator: () => 42,
 			})
@@ -615,7 +615,7 @@ await new GuideCommand({
 
 		it('exports a portable definition naming its primary column (guides/database.md:1907-1909)', () => {
 			const db = createDatabase({
-				driver: createMemoryDriver(),
+				driver: createInMemoryDriver(),
 				tables: { users: { id: stringShape(), name: stringShape() } },
 			})
 			const exported = db.export().users

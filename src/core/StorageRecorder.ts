@@ -30,9 +30,9 @@ import { StreamPage } from './StreamPage.js'
  * @example
  * ```ts
  * import { integerShape, stringShape } from '@orkestrel/contract'
- * import { createDatabase, createMemoryDriver, StorageRecorder, tallyCalls } from '@orkestrel/database'
+ * import { createDatabase, createInMemoryDriver, StorageRecorder, tallyCalls } from '@orkestrel/database'
  *
- * const recorder = new StorageRecorder(createMemoryDriver())
+ * const recorder = new StorageRecorder(createInMemoryDriver())
  * const users = createDatabase({
  * 	driver: recorder.driver,
  * 	tables: { users: { id: stringShape(), age: integerShape() } },

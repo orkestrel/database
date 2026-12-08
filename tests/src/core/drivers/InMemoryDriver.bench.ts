@@ -1,4 +1,4 @@
-import { createDatabase, createMemoryDriver } from '@src/core'
+import { createDatabase, createInMemoryDriver } from '@src/core'
 import { expect, it } from 'vitest'
 import { BENCH_COLUMNS, buildBenchRows } from '../../../setup.js'
 
@@ -8,7 +8,7 @@ import { BENCH_COLUMNS, buildBenchRows } from '../../../setup.js'
 // `scan` reads the same kept order. Run it with `npm run test:bench`.
 
 it('reads a kept key order without sorting it again', async ({ bench }) => {
-	const driver = createMemoryDriver()
+	const driver = createInMemoryDriver()
 	const items = createDatabase({ driver, tables: { items: BENCH_COLUMNS } }).table('items')
 	const rows = buildBenchRows(1000)
 	await items.set(

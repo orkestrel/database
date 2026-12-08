@@ -314,7 +314,7 @@ export interface DriverMetadata {
  * Derived by the database from its `tables` contract shapes ({@link ColumnSchema}
  * per column, through `shapeToColumnStorage`), its `primary`, and its `indexes` option
  * (`indexes`, each entry one possibly-compound index of column names). A scan-only
- * backend (the reference `MemoryDriver`) ignores everything but `name`.
+ * backend (the reference `InMemoryDriver`) ignores everything but `name`.
  */
 export interface TableSchema {
 	readonly name: string

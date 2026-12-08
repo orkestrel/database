@@ -1,7 +1,7 @@
 import { captureError } from '@orkestrel/test'
 import { optionalShape, stringShape } from '@orkestrel/contract'
 import type { TableMap } from '@src/core'
-import { collectColumns, createMemoryDriver, isDatabaseError, requireColumns } from '@src/core'
+import { collectColumns, createInMemoryDriver, isDatabaseError, requireColumns } from '@src/core'
 import { describe, expect, it } from 'vitest'
 import { DatabaseTransaction } from '../../../src/core/DatabaseTransaction.js'
 import { TransactionScope } from '../../../src/core/TransactionScope.js'
@@ -16,7 +16,7 @@ import {
 // `DatabaseTransaction` (`src/core/DatabaseTransaction.ts`) is the interned table-only
 // view a transaction callback receives as its `DatabaseStorageInterface`. In production
 // `DatabaseContext.transaction` builds it; these cases build it directly over a real
-// `MemoryDriver` and a real `TransactionScope`, so the view's own contract — the scope
+// `InMemoryDriver` and a real `TransactionScope`, so the view's own contract — the scope
 // check on `table`, and the scope-bound `Table` it constructs — is pinned without a
 // database transaction around it.
 
@@ -44,7 +44,7 @@ describe('table()', () => {
 	})
 
 	it('throws NOT_FOUND for a table the view does not declare', async () => {
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		await driver.open(tableSchemas('users'))
 		// Held at the open `TableMap` default, so `table` accepts any name and the
 		// runtime refusal — not the compiler — is what this asserts.
@@ -62,7 +62,7 @@ describe('table()', () => {
 	})
 
 	it('honours a per-table primary override', async () => {
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		await driver.open(tableSchemas('posts'))
 		const columns = { posts: { slug: stringShape(), title: stringShape() } }
 		const view = new DatabaseTransaction<typeof columns>(
@@ -91,7 +91,7 @@ describe('the scoped table it builds', () => {
 	})
 
 	it('mints a key from the supplied generator for a keyless write', async () => {
-		const driver = createMemoryDriver()
+		const driver = createInMemoryDriver()
 		await driver.open(tableSchemas('events'))
 		const columns = { events: { id: optionalShape(stringShape()), kind: stringShape() } }
 		const minted = new DatabaseCounter()

@@ -1,5 +1,5 @@
 import type { DatabaseModule } from '../../setup.js'
-import { createDatabase, createMemoryDriver } from '@src/core'
+import { createDatabase, createInMemoryDriver } from '@src/core'
 import { expect, it } from 'vitest'
 import { BENCH_COLUMNS, buildBenchRows, isDatabaseModule, TEN_CONDITIONS } from '../../setup.js'
 
@@ -12,13 +12,13 @@ it('reads the point, scope, and door cells of a table', async ({ bench }) => {
 	const path = process.env.DATABASE_BASELINE
 	const loaded: unknown = path === undefined ? undefined : await import(path)
 	const arms: ReadonlyArray<readonly [string, DatabaseModule]> = [
-		['candidate', { createDatabase, createMemoryDriver }],
+		['candidate', { createDatabase, createInMemoryDriver }],
 		...(isDatabaseModule(loaded) ? [['0.0.24', loaded] as const] : []),
 	]
 	const registrations = await Promise.all(
 		arms.map(async ([arm, module]) => {
 			const database = module.createDatabase({
-				driver: module.createMemoryDriver(),
+				driver: module.createInMemoryDriver(),
 				tables: { items: BENCH_COLUMNS },
 			})
 			const held = database.table('items')

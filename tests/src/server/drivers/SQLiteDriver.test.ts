@@ -26,7 +26,7 @@ import {
 	planRead,
 	readPlannedAggregate,
 	createDatabase,
-	createMemoryDriver,
+	createInMemoryDriver,
 	isDatabaseError,
 	planMigration,
 	StorageJournal,
@@ -165,7 +165,7 @@ describe('SQLiteDriver', () => {
 			}
 			temp.cleanup()
 			const memory = createDatabase({
-				driver: createMemoryDriver(),
+				driver: createInMemoryDriver(),
 				tables: { calls: { id: stringShape(), arguments: rawShape({}) } },
 			})
 			try {
@@ -987,7 +987,7 @@ describe('SQLiteDriver', () => {
 					indexes: [],
 				},
 			]
-			const memory = createMemoryDriver()
+			const memory = createInMemoryDriver()
 			const target = createSQLiteDriver({ path: ':memory:' })
 			try {
 				await memory.open(schema)
@@ -1043,7 +1043,7 @@ describe('SQLiteDriver', () => {
 				},
 			]
 			const temp = tempDatabasePath()
-			const memory = createMemoryDriver()
+			const memory = createInMemoryDriver()
 			const target = createSQLiteDriver({ path: temp.path })
 			const native = createSQLiteDatabase({ path: temp.path })
 			try {
@@ -2218,7 +2218,7 @@ describe('SQLiteDriver', () => {
 
 		const ROWS = META_ROWS
 
-		const memory = createMemoryDriver()
+		const memory = createInMemoryDriver()
 		const sqlite = new DatabaseFixture<SQLiteDriver>()
 
 		beforeEach(async () => {
@@ -2286,7 +2286,7 @@ describe('SQLiteDriver', () => {
 		// meta.note present-null. u3: rank present, meta.note ABSENT (key missing).
 		// u4: rank ABSENT, meta ABSENT entirely (both column-null and path-absent).
 
-		const memory = createMemoryDriver()
+		const memory = createInMemoryDriver()
 		const sqlite = new DatabaseFixture<SQLiteDriver>()
 
 		beforeEach(async () => {
