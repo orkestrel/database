@@ -865,6 +865,28 @@ describe('Table — records / count / aggregate (engine path)', () => {
 		expect(paged.map((row) => row.id)).toEqual(['u1']) // ages 22,36,41 → offset 1 → 36
 	})
 
+	it('defaults an omitted condition connector to and across records, count, scan, and fluent queries', async () => {
+		const users = await createSeededUsersTable()
+		const input: QueryInput = {
+			conditions: [
+				{ column: 'age', operator: 'above', values: [25] },
+				{ column: 'name', operator: 'equals', values: ['Ada'] },
+			],
+		}
+		expect((await users.records(input)).map((row) => row.id)).toEqual(['u1'])
+		expect(await users.count(input)).toBe(1)
+		expect((await collect(users.scan(input))).map((row) => row.id)).toEqual(['u1'])
+		expect(
+			(
+				await users
+					.query()
+					.condition({ column: 'age', operator: 'above', values: [25] })
+					.condition({ column: 'name', operator: 'equals', values: ['Ada'] })
+					.collect()
+			).map((row) => row.id),
+		).toEqual(['u1'])
+	})
+
 	it('refuses invalid paging at every table read boundary through the door, naming the table', async () => {
 		const users = await createSeededUsersTable()
 		const limit = { code: 'VALIDATION', context: { table: 'users', faults: [{ path: ['limit'] }] } }

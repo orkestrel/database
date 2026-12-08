@@ -1,7 +1,7 @@
 import type { ContractInterface } from '@orkestrel/contract'
-import type { QueryInput } from './types.js'
+import type { DatabaseDefinition, QueryInput } from './types.js'
 import { createContract } from '@orkestrel/contract'
-import { queryInputShape } from './shapers.js'
+import { databaseDefinitionShape, queryInputShape } from './shapers.js'
 
 /**
  * Holds the compiled contract of a portable read, which a table admits every read through.
@@ -14,3 +14,16 @@ import { queryInputShape } from './shapers.js'
  * ```
  */
 export const queryInputContract: ContractInterface<QueryInput> = createContract(queryInputShape)
+
+/**
+ * Holds the compiled contract of a {@link DatabaseDefinition}, which validates config-only database definitions.
+ *
+ * @example
+ * ```ts
+ * import { databaseDefinitionContract } from '@orkestrel/database'
+ *
+ * databaseDefinitionContract.is({ id: 'app', driver: 'memory', tables: { users: { columns: { id: 'string' } } } }) // true
+ * ```
+ */
+export const databaseDefinitionContract: ContractInterface<DatabaseDefinition> =
+	createContract(databaseDefinitionShape)

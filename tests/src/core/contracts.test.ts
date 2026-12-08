@@ -1,5 +1,10 @@
-import { admitValue, createContract } from '@orkestrel/contract'
-import { queryInputContract, queryInputShape } from '@src/core'
+import { admitValue, createContract, seededRandom } from '@orkestrel/contract'
+import {
+	databaseDefinitionContract,
+	databaseDefinitionShape,
+	queryInputContract,
+	queryInputShape,
+} from '@src/core'
 import { describe, expect, it } from 'vitest'
 import { OPERATOR_ARITIES } from '../../setup.js'
 
@@ -85,6 +90,17 @@ describe('queryInputContract', () => {
 	it('compiles from queryInputShape to the same schema', () => {
 		expect(createContract(queryInputShape).schema).toEqual(queryInputContract.schema)
 	})
+
+	it('admits an omitted connector on every operator arm', () => {
+		for (const { operator, admitted } of OPERATOR_ARITIES) {
+			const [values = []] = admitted
+			expect(
+				queryInputContract.is({
+					conditions: [{ column: 'c', operator, values }],
+				}),
+			).toBe(true)
+		}
+	})
 })
 
 describe('queryInputContract — the column of every arm', () => {
@@ -98,4 +114,34 @@ describe('queryInputContract — the column of every arm', () => {
 			expect(answers).toEqual([true, true, false, false, false])
 		},
 	)
+})
+
+describe('databaseDefinitionContract', () => {
+	it('compiles from databaseDefinitionShape to the same schema', () => {
+		expect(createContract(databaseDefinitionShape).schema).toEqual(
+			databaseDefinitionContract.schema,
+		)
+	})
+
+	it('admits valid definitions and rejects invalid versions and undeclared keys', () => {
+		const valid = {
+			id: 'shop',
+			driver: 'memory',
+			tables: {
+				items: { columns: { id: 'string', qty: { primitive: 'integer', optional: true } } },
+			},
+			primary: { items: 'id' },
+			indexes: { items: [['id']] },
+			version: 2,
+		}
+		expect(databaseDefinitionContract.is(valid)).toBe(true)
+		expect(databaseDefinitionContract.parse(valid)).toEqual(valid)
+		expect(databaseDefinitionContract.is({ ...valid, version: 0 })).toBe(false)
+		expect(databaseDefinitionContract.is({ ...valid, version: 1.5 })).toBe(false)
+		expect(
+			databaseDefinitionContract.audit({ id: 'shop', driver: 'memory', tables: {}, extra: 1 }),
+		).toEqual([{ reason: 'extra', path: ['extra'] }])
+		const generated = databaseDefinitionContract.generate(seededRandom(42))
+		expect(databaseDefinitionContract.is(generated)).toBe(true)
+	})
 })

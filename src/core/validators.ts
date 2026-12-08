@@ -2,14 +2,20 @@ import type { Guard } from '@orkestrel/contract'
 import type {
 	Aggregate,
 	AggregateOperation,
-	Scalar,
+	ColumnPrimitive,
 	ColumnSchema,
+	ColumnSpec,
+	DatabaseDefinition,
 	DriverMetadata,
+	IndexMap,
 	Key,
 	Migration,
 	MigrationInput,
 	MigrationStep,
+	PrimaryMap,
+	Scalar,
 	TableSchema,
+	TableSpec,
 } from './types.js'
 import {
 	arrayOf,
@@ -20,13 +26,19 @@ import {
 	isBigInt,
 	isBoolean,
 	isFiniteNumber,
+	isNonEmptyArray,
+	isNonEmptyString,
 	isNull,
 	isNumber,
 	isRecord,
+	isSafeInteger,
 	isString,
 	isSymbol,
 	isUndefined,
 	literalOf,
+	recordOf,
+	unionOf,
+	whereOf,
 } from '@orkestrel/contract'
 import { AGGREGATE_OPERATIONS } from './constants.js'
 
@@ -388,10 +400,169 @@ export const isAggregateOperation: Guard<AggregateOperation> = literalOf(AGGREGA
  * ```
  */
 export function isAggregate(value: unknown): value is Aggregate {
-	return (
-		isRecord(value) &&
-		isAggregateOperation(value.operation) &&
-		(isString(value.column) ||
-			(isArray(value.column) && value.column.length > 0 && value.column.every(isString)))
-	)
+	return recordOf({
+		operation: isAggregateOperation,
+		column: unionOf(isString, whereOf(arrayOf(isString), isNonEmptyArray)),
+	})(value)
 }
+
+/**
+ * Checks whether a value is a {@link ColumnPrimitive}.
+ *
+ * @param value - The value to inspect
+ * @returns True if `value` is `'string'`, `'integer'`, `'number'`, or `'boolean'`; false otherwise
+ *
+ * @example
+ * ```ts
+ * isColumnPrimitive('integer') // true
+ * isColumnPrimitive('text') // false
+ * ```
+ */
+export const isColumnPrimitive: Guard<ColumnPrimitive> = literalOf(
+	'string',
+	'integer',
+	'number',
+	'boolean',
+)
+
+/**
+ * Checks whether a value is a {@link ColumnSpec} — a bare {@link ColumnPrimitive}, or exactly
+ * `{ primitive, optional? }`.
+ *
+ * @param value - The value to inspect
+ * @returns True if `value` is a valid shorthand or an exact record with a valid `primitive`; false otherwise
+ *
+ * @example
+ * ```ts
+ * isColumnSpec('string') // true
+ * isColumnSpec({ primitive: 'integer', optional: true }) // true
+ * ```
+ */
+export const isColumnSpec: Guard<ColumnSpec> = unionOf(
+	isColumnPrimitive,
+	recordOf({ primitive: isColumnPrimitive, optional: isBoolean }, ['optional']),
+)
+
+/**
+ * Checks whether a value is a {@link TableSpec} — table name to exactly `{ columns }`, each column
+ * a valid {@link ColumnSpec}.
+ *
+ * @param value - The value to inspect
+ * @returns True if `value` is a table layout; false otherwise
+ *
+ * @example
+ * ```ts
+ * isTableSpec({ users: { columns: { id: 'string' } } }) // true
+ * isTableSpec({ users: { columns: { id: 'text' } } }) // false
+ * ```
+ */
+export function isTableSpec(value: unknown): value is TableSpec {
+	return holds(() => {
+		if (!isRecord(value)) return false
+		const names = Object.keys(value)
+		if (Reflect.ownKeys(value).length !== names.length) return false
+		return names.every((name) => {
+			const table = value[name]
+			if (!isRecord(table)) return false
+			const keys = Object.keys(table)
+			if (keys.length !== 1 || Reflect.ownKeys(table).length !== 1 || keys[0] !== 'columns') {
+				return false
+			}
+			const columns = table.columns
+			if (!isRecord(columns)) return false
+			const columnNames = Object.keys(columns)
+			return (
+				Reflect.ownKeys(columns).length === columnNames.length &&
+				columnNames.every((columnName) => isColumnSpec(columns[columnName]))
+			)
+		})
+	})
+}
+
+/**
+ * Checks whether a value is a {@link PrimaryMap} — table name to a nonempty primary-key column name.
+ *
+ * @param value - The value to inspect
+ * @returns True if every value is a nonempty string; false otherwise
+ *
+ * @example
+ * ```ts
+ * isPrimaryMap({ posts: 'slug' }) // true
+ * isPrimaryMap({ posts: '' }) // false
+ * ```
+ */
+export function isPrimaryMap(value: unknown): value is PrimaryMap {
+	return holds(() => {
+		if (!isRecord(value)) return false
+		const names = Object.keys(value)
+		return (
+			Reflect.ownKeys(value).length === names.length &&
+			names.every((name) => isNonEmptyString(value[name]))
+		)
+	})
+}
+
+/**
+ * Checks whether a value is an {@link IndexMap} — table name to its index groups, each group a
+ * nonempty list of nonempty column names.
+ *
+ * @param value - The value to inspect
+ * @returns True if every value is a list of such groups; false otherwise
+ *
+ * @example
+ * ```ts
+ * isIndexMap({ posts: [['title'], ['author', 'title']] }) // true
+ * isIndexMap({ posts: [[]] }) // false
+ * ```
+ */
+export function isIndexMap(value: unknown): value is IndexMap {
+	return holds(() => {
+		if (!isRecord(value)) return false
+		const names = Object.keys(value)
+		if (Reflect.ownKeys(value).length !== names.length) return false
+		return names.every((name) => {
+			const groups = value[name]
+			return (
+				isArray(groups) &&
+				Reflect.ownKeys(groups).length === groups.length + 1 &&
+				arrayOf(
+					whereOf(
+						arrayOf(isNonEmptyString),
+						(group): group is readonly string[] =>
+							group.length > 0 && Reflect.ownKeys(group).length === group.length + 1,
+					),
+				)(groups)
+			)
+		})
+	})
+}
+
+/**
+ * Checks whether a value is a {@link DatabaseDefinition} — a non-empty `id` and `driver`,
+ * a {@link TableSpec}, plus optional `primary`, `indexes`, and positive safe-integer `version`
+ * (`>= 1`) schema configuration, refusing every other key.
+ *
+ * @remarks
+ * A lockstep test holds this guard to {@link import('./shapers.js').databaseDefinitionShape}
+ * and {@link import('./contracts.js').databaseDefinitionContract}.
+ *
+ * @param value - The value to inspect
+ * @returns True if `value` is a complete {@link DatabaseDefinition}; false otherwise
+ *
+ * @example
+ * ```ts
+ * isDatabaseDefinition({ id: 'app', driver: 'memory', tables: { users: { columns: { id: 'string' } } } }) // true
+ * isDatabaseDefinition({ id: '', driver: 'memory', tables: {} }) // false
+ * ```
+ */
+export const isDatabaseDefinition: Guard<DatabaseDefinition> = recordOf(
+	{
+		id: isNonEmptyString,
+		driver: isNonEmptyString,
+		tables: isTableSpec,
+		primary: isPrimaryMap,
+		indexes: isIndexMap,
+		version: whereOf(isSafeInteger, (entry): entry is number => entry >= 1),
+	},
+	['primary', 'indexes', 'version'],
+)

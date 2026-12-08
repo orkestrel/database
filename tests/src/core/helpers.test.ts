@@ -438,6 +438,27 @@ describe('matchesQuery', () => {
 		]
 		expect(matchesQuery(row, or)).toBe(true)
 	})
+
+	it('defaults an omitted connector to and', () => {
+		expect(
+			matchesQuery(row, [
+				{ column: 'age', operator: 'above', values: [18] },
+				{ column: 'role', operator: 'equals', values: ['member'] },
+			]),
+		).toBe(false)
+		expect(
+			matchesQuery(row, [
+				{ column: 'age', operator: 'above', values: [18] },
+				{ column: 'role', operator: 'equals', values: ['admin'] },
+			]),
+		).toBe(true)
+		expect(
+			matchesQuery(row, [
+				{ column: 'age', operator: 'above', values: [40] },
+				{ column: 'role', operator: 'equals', values: ['admin'], connector: 'or' },
+			]),
+		).toBe(true)
+	})
 })
 
 describe('sortRows', () => {

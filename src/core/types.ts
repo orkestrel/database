@@ -82,7 +82,8 @@ export type ConditionConnector = 'and' | 'or'
  * @remarks
  * `values` carries the operands the operator needs — none for `absent` /
  * `present`, one for most, two for `between`, a list for `any` / `none`.
- * `connector` folds this condition into the accumulated result left-to-right;
+ * `connector` folds this condition into the accumulated result left-to-right
+ * (omitted defaults to `'and'`);
  * the first condition's connector seeds the fold and is otherwise ignored.
  * `column` is a {@link FieldPath}: a single string is one column (never split on
  * `.`), an array descends into a nested (object/`json`) value.
@@ -95,7 +96,7 @@ export interface Condition {
 	readonly column: FieldPath
 	readonly operator: ConditionOperator
 	readonly values: readonly unknown[]
-	readonly connector: ConditionConnector
+	readonly connector?: ConditionConnector
 }
 
 /** Names a sort direction. */
@@ -735,6 +736,48 @@ export type PrimaryMap = Readonly<Record<string, string>>
  * IndexedDB `createIndex`). Mirrors {@link PrimaryMap}.
  */
 export type IndexMap = Readonly<Record<string, ReadonlyArray<readonly string[]>>>
+
+// === Definition (config-only)
+
+/** Represents one column's declared primitive — a shorthand, or `integer` for a whole-number `number`. */
+export type ColumnPrimitive = 'string' | 'integer' | 'number' | 'boolean'
+
+/**
+ * Represents one table column's spec — either a bare {@link ColumnPrimitive} shorthand, or
+ * `{ primitive, optional }` when the column may be absent from a row.
+ */
+export type ColumnSpec =
+	| ColumnPrimitive
+	| Readonly<{ readonly primitive: ColumnPrimitive; readonly optional?: boolean }>
+
+/**
+ * Represents a database's table layout — one entry per table, each a flat map of column name to
+ * {@link ColumnSpec}.
+ */
+export type TableSpec = Readonly<
+	Record<string, Readonly<{ readonly columns: Readonly<Record<string, ColumnSpec>> }>>
+>
+
+/**
+ * Represents one database's config-only definition — an `id`, a `driver`, and a {@link TableSpec},
+ * with optional `primary`, `indexes`, and `version` schema configuration.
+ *
+ * @remarks
+ * A `DatabaseDefinition` is never a live handle — it is the durable, serializable config validated
+ * by {@link isDatabaseDefinition}, {@link databaseDefinitionShape}, and
+ * {@link databaseDefinitionContract}, and materialized into a {@link DatabaseInterface} through
+ * `createDatabase`. `primary` maps table names to primary-key columns ({@link PrimaryMap});
+ * `indexes` maps table names to index column groups ({@link IndexMap}); `version` is an optional
+ * positive safe integer (`>= 1`) that opts a capable driver into open-time schema reconciliation.
+ */
+export interface DatabaseDefinition {
+	readonly id: string
+	readonly driver: string
+	readonly tables: TableSpec
+	readonly primary?: PrimaryMap
+	readonly indexes?: IndexMap
+	readonly version?: number
+}
 
 /**
  * Options for `createDatabase`.
