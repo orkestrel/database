@@ -417,7 +417,7 @@ export class SQLiteDriver implements SQLiteDriverInterface {
 		this.#root()
 		const database = this.#require().database
 		this.#guard(() => database.execute('BEGIN IMMEDIATE'))
-		const token = new SQLiteTransaction(this.#schema, this.#identities)
+		const token = new SQLiteTransaction({ schema: this.#schema, identities: this.#identities })
 		this.#transactions.add(token)
 		try {
 			const value = await this.#invokeTransaction(scope, token, database)

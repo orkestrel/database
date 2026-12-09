@@ -1,6 +1,13 @@
+import type { FieldPath } from '@orkestrel/contract'
 import type {
+	AggregateOperation,
+	DriverMetadata,
 	Key,
+	MigrationInput,
 	OperationOptions,
+	QueryInput,
+	ReadInput,
+	ReadPlan,
 	Row,
 	StorageInterface,
 	StorageJournalInterface,
@@ -172,6 +179,21 @@ export class StorageJournal implements StorageJournalInterface {
 			}
 		}
 	}
+
+	// The journal records and restores core rows only, so it declares each optional native hook
+	// absent: a read through the journal plans and runs in the core's engine over `scan`.
+	plan?(table: string, input: ReadInput): ReadPlan
+	records?(table: string, input: QueryInput): Promise<readonly Row[]>
+	aggregate?(
+		table: string,
+		operation: AggregateOperation,
+		column: FieldPath,
+		input: QueryInput,
+	): Promise<number | undefined>
+	stream?(table: string, input: QueryInput): AsyncIterable<Row>
+	migrate?(input: MigrationInput): Promise<void>
+	metadata?(): Promise<DriverMetadata | undefined>
+	stamp?(metadata: DriverMetadata): Promise<void>
 
 	// Read the prior rows of the keys the table has not recorded, in one list read, and wait for
 	// every listed key's prior row, so no write reaches the storage ahead of the read it follows.

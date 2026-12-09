@@ -9,14 +9,14 @@ import { AGGREGATE_ROWS } from '../../setup.js'
 
 describe('StreamAggregate', () => {
 	it('counts every value it is offered, a non-record included', () => {
-		const count = new StreamAggregate('count', 'amount')
+		const count = new StreamAggregate({ operation: 'count', column: 'amount' })
 		for (const row of [...AGGREGATE_ROWS, 'loose', null]) count.add(row)
 		expect(count.value).toBe(6)
 	})
 
 	it('coerces numeric strings and skips non-numeric cells and non-records', () => {
 		const values = (['sum', 'average', 'minimum', 'maximum'] as const).map((operation) => {
-			const aggregate = new StreamAggregate(operation, 'amount')
+			const aggregate = new StreamAggregate({ operation, column: 'amount' })
 			for (const row of [...AGGREGATE_ROWS, 'loose']) aggregate.add(row)
 			return aggregate.value
 		})
@@ -24,7 +24,7 @@ describe('StreamAggregate', () => {
 	})
 
 	it('reads a nested path', () => {
-		const aggregate = new StreamAggregate('maximum', ['profile', 'age'])
+		const aggregate = new StreamAggregate({ operation: 'maximum', column: ['profile', 'age'] })
 		for (const row of [{ profile: { age: 41 } }, { profile: { age: 17 } }, { profile: {} }]) {
 			aggregate.add(row)
 		}
@@ -32,16 +32,16 @@ describe('StreamAggregate', () => {
 	})
 
 	it('returns zero for a count and undefined otherwise over no numeric value', () => {
-		expect(new StreamAggregate('count', 'amount').value).toBe(0)
-		const sum = new StreamAggregate('sum', 'amount')
+		expect(new StreamAggregate({ operation: 'count', column: 'amount' }).value).toBe(0)
+		const sum = new StreamAggregate({ operation: 'sum', column: 'amount' })
 		sum.add({ amount: 'x' })
 		expect(sum.value).toBeUndefined()
-		expect(new StreamAggregate('average', 'amount').value).toBeUndefined()
+		expect(new StreamAggregate({ operation: 'average', column: 'amount' }).value).toBeUndefined()
 	})
 
 	it('keeps signed zero for the extrema in arrival order', () => {
-		const minimum = new StreamAggregate('minimum', 'value')
-		const maximum = new StreamAggregate('maximum', 'value')
+		const minimum = new StreamAggregate({ operation: 'minimum', column: 'value' })
+		const maximum = new StreamAggregate({ operation: 'maximum', column: 'value' })
 		minimum.add({ value: 0 })
 		minimum.add({ value: -0 })
 		maximum.add({ value: -0 })
@@ -51,13 +51,15 @@ describe('StreamAggregate', () => {
 	})
 
 	it('sums in arrival order', () => {
-		const sum = new StreamAggregate('sum', 'value')
+		const sum = new StreamAggregate({ operation: 'sum', column: 'value' })
 		for (const value of [1e16, 1, -1e16]) sum.add({ value })
 		expect(sum.value).toBe(0)
 	})
 
 	it('refuses an operation outside AGGREGATE_OPERATIONS before any row', () => {
-		const error = captureError(() => Reflect.construct(StreamAggregate, ['median', 'amount']))
+		const error = captureError(() =>
+			Reflect.construct(StreamAggregate, [{ operation: 'median', column: 'amount' }]),
+		)
 		expect(error).toMatchObject({ code: 'VALIDATION', context: { operation: 'median' } })
 		expect(isDatabaseError(error)).toBe(true)
 	})

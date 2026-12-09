@@ -48,15 +48,12 @@ describe('table()', () => {
 		await driver.open(tableSchemas('users'))
 		// Held at the open `TableMap` default, so `table` accepts any name and the
 		// runtime refusal — not the compiler — is what this asserts.
-		const open: DatabaseTransaction = new DatabaseTransaction(
-			driver,
-			createContractSource<TableMap>(COLUMNS),
-			(name) => collectColumns(requireColumns(COLUMNS, name)),
-			{},
-			undefined,
-			undefined,
-			new TransactionScope(),
-		)
+		const open: DatabaseTransaction = new DatabaseTransaction(driver, {
+			contract: createContractSource<TableMap>(COLUMNS),
+			columns: (name) => collectColumns(requireColumns(COLUMNS, name)),
+			primary: {},
+			scope: new TransactionScope(),
+		})
 		const error = captureError(() => open.table('posts'))
 		expect(isDatabaseError(error) ? error.code : 'not-database').toBe('NOT_FOUND')
 	})
@@ -65,15 +62,12 @@ describe('table()', () => {
 		const driver = createInMemoryDriver()
 		await driver.open(tableSchemas('posts'))
 		const columns = { posts: { slug: stringShape(), title: stringShape() } }
-		const view = new DatabaseTransaction<typeof columns>(
-			driver,
-			createContractSource(columns),
-			(name) => collectColumns(requireColumns(columns, name)),
-			{ posts: 'slug' },
-			undefined,
-			undefined,
-			new TransactionScope(),
-		)
+		const view = new DatabaseTransaction<typeof columns>(driver, {
+			contract: createContractSource(columns),
+			columns: (name) => collectColumns(requireColumns(columns, name)),
+			primary: { posts: 'slug' },
+			scope: new TransactionScope(),
+		})
 		const posts = view.table('posts')
 		expect(posts.primary).toBe('slug')
 		expect(await posts.set({ slug: 'hello', title: 'Hello' })).toBe('hello')
@@ -95,18 +89,16 @@ describe('the scoped table it builds', () => {
 		await driver.open(tableSchemas('events'))
 		const columns = { events: { id: optionalShape(stringShape()), kind: stringShape() } }
 		const minted = new DatabaseCounter()
-		const view = new DatabaseTransaction<typeof columns>(
-			driver,
-			createContractSource(columns),
-			(name) => collectColumns(requireColumns(columns, name)),
-			{},
-			() => {
+		const view = new DatabaseTransaction<typeof columns>(driver, {
+			contract: createContractSource(columns),
+			columns: (name) => collectColumns(requireColumns(columns, name)),
+			primary: {},
+			generator: () => {
 				minted.next()
 				return `generated-${minted.count}`
 			},
-			undefined,
-			new TransactionScope(),
-		)
+			scope: new TransactionScope(),
+		})
 		const key = await view.table('events').set({ kind: 'click' })
 		expect(key).toBe('generated-1')
 		expect(await driver.read('events', 'generated-1')).toEqual({

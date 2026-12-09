@@ -82,6 +82,13 @@ export class ScopedStorage implements StorageInterface {
 		if (stamp !== undefined) this.stamp = this.#stamp.bind(this, stamp.bind(source))
 	}
 
+	/**
+	 * Reads one row by key, or one row per key for a list, after the guard admits the call.
+	 *
+	 * @param table - The table to read
+	 * @param keys - One key, or a list of keys
+	 * @returns The row, or one row per listed key
+	 */
 	read(table: string, key: Key): Promise<Row | undefined>
 	read(table: string, keys: readonly Key[]): Promise<ReadonlyArray<Row | undefined>>
 	async read(
@@ -93,6 +100,15 @@ export class ScopedStorage implements StorageInterface {
 		return isArray(keys) ? this.#source.read(table, keys) : this.#source.read(table, keys)
 	}
 
+	/**
+	 * Writes one row at a key, or each listed row at the key of the same position, after the guard
+	 * admits the call.
+	 *
+	 * @param table - The table to write
+	 * @param keys - One key, or the keys of the rows
+	 * @param rows - One row, or the rows in key order
+	 * @param options - Optional abort signal
+	 */
 	write(
 		table: string,
 		keys: readonly Key[],
@@ -116,6 +132,15 @@ export class ScopedStorage implements StorageInterface {
 		)
 	}
 
+	/**
+	 * Inserts one row at a key, or each listed row at the key of the same position, after the guard
+	 * admits the call.
+	 *
+	 * @param table - The table to write
+	 * @param keys - One key, or the keys of the rows
+	 * @param rows - One row, or the rows in key order
+	 * @param options - Optional abort signal
+	 */
 	insert(
 		table: string,
 		keys: readonly Key[],
@@ -139,6 +164,14 @@ export class ScopedStorage implements StorageInterface {
 		)
 	}
 
+	/**
+	 * Deletes one row by key, or each listed row, after the guard admits the call.
+	 *
+	 * @param table - The table to delete from
+	 * @param keys - One key, or a list of keys
+	 * @param options - Optional abort signal
+	 * @returns Whether the row existed, or one answer per listed key
+	 */
 	delete(table: string, key: Key, options?: OperationOptions): Promise<boolean>
 	delete(
 		table: string,
@@ -154,15 +187,32 @@ export class ScopedStorage implements StorageInterface {
 		return applyKeys(keys, (listed) => this.#source.delete(table, listed, options))
 	}
 
+	/**
+	 * Lists a table's keys after the guard admits the call.
+	 *
+	 * @param table - The table to list
+	 * @returns The table's keys
+	 */
 	async keys(table: string): Promise<readonly Key[]> {
 		this.#guard()
 		return this.#source.keys(table)
 	}
 
+	/**
+	 * Iterates a table's rows, running the guard before each continuation.
+	 *
+	 * @param table - The table to scan
+	 * @returns The table's rows
+	 */
 	scan(table: string): AsyncIterable<Row> {
 		return new DriverIterator(this.#source.scan(table)[Symbol.asyncIterator](), this.#guard)
 	}
 
+	/**
+	 * Empties a table after the guard admits the call.
+	 *
+	 * @param table - The table to empty
+	 */
 	async clear(table: string): Promise<void> {
 		this.#guard()
 		await this.#source.clear(table)

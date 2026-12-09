@@ -8,6 +8,7 @@ import type {
 	Row,
 	TableSchema,
 	StorageInterface,
+	VersionedDriverInterface,
 } from '@src/core'
 import {
 	applyKeys,
@@ -69,7 +70,7 @@ import { matchesAbsentPath } from '../helpers.js'
  */
 export class JSONDriver implements DriverInterface {
 	readonly #path: string
-	#memory = new InMemoryDriver()
+	#memory: VersionedDriverInterface = new InMemoryDriver()
 	#identities = new Map<string, object>()
 	#schema: readonly TableSchema[] = []
 	#metadata: DriverMetadata | undefined
@@ -86,18 +87,33 @@ export class JSONDriver implements DriverInterface {
 		this.#path = path
 	}
 
+	/**
+	 * Loads the JSON file when it exists and readies each table of the schema from it.
+	 *
+	 * @param schema - The tables to ready
+	 */
 	async open(schema: readonly TableSchema[]): Promise<void> {
 		this.#root()
 		const owned = normalizeDriverSchema(schema)
 		await this.#enqueue(() => this.#open(owned))
 	}
 
+	/**
+	 * Settles every queued write, then releases the memory store.
+	 */
 	async close(): Promise<void> {
 		this.#root()
 		await this.#chain
 		await this.#memory.close()
 	}
 
+	/**
+	 * Reads one row by key, or one row per key for a list — `undefined` for each miss.
+	 *
+	 * @param table - The table to read
+	 * @param keys - One key, or a list of keys
+	 * @returns The row, or one row per listed key
+	 */
 	read(table: string, key: Key): Promise<Row | undefined>
 	read(table: string, keys: readonly Key[]): Promise<ReadonlyArray<Row | undefined>>
 	async read(
@@ -110,6 +126,15 @@ export class JSONDriver implements DriverInterface {
 		return isArray(keys) ? this.#memory.read(table, keys) : this.#memory.read(table, keys)
 	}
 
+	/**
+	 * Writes one row at a key, or each listed row at the key of the same position, applying every
+	 * row or none, then persists the file.
+	 *
+	 * @param table - The table to write
+	 * @param keys - One key, or the keys of the rows
+	 * @param rows - One row, or the rows in key order
+	 * @param options - Optional abort signal, checked before the write commits
+	 */
 	write(
 		table: string,
 		keys: readonly Key[],
@@ -128,6 +153,15 @@ export class JSONDriver implements DriverInterface {
 		await this.#enqueue(() => this.#write(table, entries, false, options), options?.signal)
 	}
 
+	/**
+	 * Inserts one row at a key, or each listed row at the key of the same position, rejecting
+	 * `CONFLICT` with no row applied when a key already exists, then persists the file.
+	 *
+	 * @param table - The table to write
+	 * @param keys - One key, or the keys of the rows
+	 * @param rows - One row, or the rows in key order
+	 * @param options - Optional abort signal, checked before the insert commits
+	 */
 	insert(
 		table: string,
 		keys: readonly Key[],
@@ -146,6 +180,15 @@ export class JSONDriver implements DriverInterface {
 		await this.#enqueue(() => this.#write(table, entries, true, options), options?.signal)
 	}
 
+	/**
+	 * Deletes one row by key, or each listed row, reporting whether each row existed, then
+	 * persists the file.
+	 *
+	 * @param table - The table to delete from
+	 * @param keys - One key, or a list of keys
+	 * @param options - Optional abort signal, checked before the delete commits
+	 * @returns Whether the row existed, or one answer per listed key
+	 */
 	delete(table: string, key: Key, options?: OperationOptions): Promise<boolean>
 	delete(
 		table: string,
@@ -163,16 +206,33 @@ export class JSONDriver implements DriverInterface {
 		)
 	}
 
+	/**
+	 * Lists a table's keys in ascending key order.
+	 *
+	 * @param table - The table to list
+	 * @returns The table's keys
+	 */
 	async keys(table: string): Promise<readonly Key[]> {
 		this.#root()
 		await this.#chain
 		return this.#memory.keys(table)
 	}
 
+	/**
+	 * Iterates a table's rows in ascending key order.
+	 *
+	 * @param table - The table to scan
+	 * @returns The table's rows
+	 */
 	scan(table: string): AsyncIterable<Row> {
 		return new DriverIterator(this.#scan(table)[Symbol.asyncIterator](), () => this.#root())
 	}
 
+	/**
+	 * Empties a table, then persists the file.
+	 *
+	 * @param table - The table to empty
+	 */
 	async clear(table: string): Promise<void> {
 		this.#root()
 		await this.#enqueue(() => this.#clear(table))
@@ -196,6 +256,12 @@ export class JSONDriver implements DriverInterface {
 		return this.#enqueue(() => this.#transact(scope))
 	}
 
+	/**
+	 * Returns the persisted {@link DriverMetadata} as a distinct deeply frozen copy, or `undefined`
+	 * when none was stamped.
+	 *
+	 * @returns The persisted metadata, or `undefined`
+	 */
 	async metadata(): Promise<DriverMetadata | undefined> {
 		this.#root()
 		await this.#chain
@@ -288,7 +354,7 @@ export class JSONDriver implements DriverInterface {
 	}
 
 	async #apply(
-		memory: InMemoryDriver,
+		memory: VersionedDriverInterface,
 		current: readonly TableSchema[],
 		input: MigrationInput,
 	): Promise<readonly TableSchema[]> {
@@ -309,7 +375,10 @@ export class JSONDriver implements DriverInterface {
 	async #transact<R>(scope: (storage: StorageInterface) => Promise<R>): Promise<R> {
 		this.#root()
 		const candidate = await this.#clone()
-		const token = new JSONTransaction(candidate, this.#schema, this.#identities)
+		const token = new JSONTransaction(candidate, {
+			schema: this.#schema,
+			identities: this.#identities,
+		})
 		this.#transactions.add(token)
 		try {
 			const value = await scope(this.#capability(token))
@@ -329,7 +398,7 @@ export class JSONDriver implements DriverInterface {
 		}
 	}
 
-	async #clone(): Promise<InMemoryDriver> {
+	async #clone(): Promise<VersionedDriverInterface> {
 		const candidate = new InMemoryDriver()
 		await candidate.open(this.#schema)
 		for (const table of this.#schema) {
@@ -386,7 +455,7 @@ export class JSONDriver implements DriverInterface {
 		await memory.stamp(owned)
 	}
 
-	#requireCandidate(token: JSONTransaction): InMemoryDriver {
+	#requireCandidate(token: JSONTransaction): VersionedDriverInterface {
 		if (!this.#transactions.has(token)) {
 			throw new DatabaseError('CONFLICT', 'Transaction scope has settled')
 		}
@@ -496,7 +565,7 @@ export class JSONDriver implements DriverInterface {
 	// Validate and hydrate only into the local candidate memory. The caller
 	// publishes that candidate after every selected table and row succeeds.
 	async #hydrate(
-		memory: InMemoryDriver,
+		memory: VersionedDriverInterface,
 		schema: readonly TableSchema[],
 		tables: Readonly<Record<string, unknown>>,
 	): Promise<void> {

@@ -53,6 +53,11 @@ export class DriverIterator<T> implements AsyncIterableIterator<T> {
 		return this
 	}
 
+	/**
+	 * Advances the source, running the guard before and after, and ends terminal on a failure.
+	 *
+	 * @returns The source's next result
+	 */
 	async next(): Promise<IteratorResult<T>> {
 		if (this.#terminal) return { done: true, value: undefined }
 		try {
@@ -71,6 +76,11 @@ export class DriverIterator<T> implements AsyncIterableIterator<T> {
 		}
 	}
 
+	/**
+	 * Ends the source early, attempting its cleanup once, and leaves the iterator terminal.
+	 *
+	 * @returns A finished result
+	 */
 	async return(): Promise<IteratorResult<T>> {
 		if (this.#terminal) return { done: true, value: undefined }
 		this.#terminal = true
@@ -82,6 +92,12 @@ export class DriverIterator<T> implements AsyncIterableIterator<T> {
 		return this.#source.return()
 	}
 
+	/**
+	 * Throws an error into the source, or discards it and rethrows when the source has no `throw`.
+	 *
+	 * @param error - The error to throw into the source
+	 * @returns The source's result when it handles the error
+	 */
 	async throw(error?: unknown): Promise<IteratorResult<T>> {
 		if (this.#terminal) throw error
 		if (this.#source.throw === undefined) {

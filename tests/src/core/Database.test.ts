@@ -31,8 +31,9 @@ import {
 	stringShape,
 	undefinedShape,
 } from '@orkestrel/contract'
-import { createRecorder, createRecorders } from '@orkestrel/test'
+import { captureError, createRecorder, createRecorders } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
+import { Database } from '../../../src/core/Database.js'
 import {
 	buildUserRows,
 	createConstrainedUsersDatabase as userDatabase,
@@ -194,6 +195,21 @@ describe('primary option', () => {
 		expect(await posts.set({ slug: 'hello', title: 'Hello' })).toBe('hello')
 		expect((await posts.get('hello'))?.title).toBe('Hello')
 	})
+
+	it('refuses a primary option that is no record of column names as a VALIDATION error', () => {
+		for (const primary of [7, [], { posts: 7 }]) {
+			const error = captureError(() =>
+				Reflect.construct(Database, [
+					{ driver: createInMemoryDriver(), tables: { posts: { id: stringShape() } }, primary },
+				]),
+			)
+			expect(isDatabaseError(error) ? error.code : 'not-database').toBe('VALIDATION')
+			expect(isDatabaseError(error) ? error.context : undefined).toMatchObject({
+				reason: 'invalid',
+				path: ['primary'],
+			})
+		}
+	})
 })
 
 describe('indexes option', () => {
@@ -218,6 +234,21 @@ describe('indexes option', () => {
 					.collect()
 			).map((p) => p.id),
 		).toEqual(['p1', 'p2'])
+	})
+
+	it('refuses an indexes option that is no record of index groups as a VALIDATION error', () => {
+		for (const indexes of [7, [], { posts: [[]] }]) {
+			const error = captureError(() =>
+				Reflect.construct(Database, [
+					{ driver: createInMemoryDriver(), tables: { posts: { id: stringShape() } }, indexes },
+				]),
+			)
+			expect(isDatabaseError(error) ? error.code : 'not-database').toBe('VALIDATION')
+			expect(isDatabaseError(error) ? error.context : undefined).toMatchObject({
+				reason: 'invalid',
+				path: ['indexes'],
+			})
+		}
 	})
 })
 

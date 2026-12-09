@@ -352,7 +352,7 @@ export function computeAggregate(
 	operation: AggregateOperation,
 	column: FieldPath,
 ): number | undefined {
-	const aggregate = new StreamAggregate(operation, column)
+	const aggregate = new StreamAggregate({ operation, column })
 	for (const row of rows) aggregate.add(row)
 	return aggregate.value
 }
@@ -494,7 +494,11 @@ export async function readPlannedRows(
 			...(residual.offset === undefined ? {} : { offset: residual.offset }),
 		})
 	}
-	const page = new OrderedPage(residual.order, residual.offset ?? 0, residual.limit)
+	const page = new OrderedPage({
+		order: residual.order,
+		offset: residual.offset ?? 0,
+		limit: residual.limit,
+	})
 	for await (const row of rows) if (accept?.(row) !== false) page.add(row)
 	return page.rows
 }
@@ -542,7 +546,7 @@ export async function readPlannedAggregate(
 	}
 	const filter =
 		plan.residual.conditions === undefined ? {} : { conditions: plan.residual.conditions }
-	const fold = new StreamAggregate(aggregate.operation, aggregate.column)
+	const fold = new StreamAggregate(aggregate)
 	for await (const row of streamPlannedRows(storage, table, native, filter, step)) fold.add(row)
 	return fold.value
 }

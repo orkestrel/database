@@ -1,5 +1,5 @@
 import type { Order } from '@src/core'
-import { sortRows } from '@src/core'
+import { isDatabaseError, sortRows } from '@src/core'
 import { OrderedPage } from '../../../src/core/OrderedPage.js'
 import { captureError } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
@@ -15,7 +15,7 @@ describe('OrderedPage', () => {
 	it('keeps the page sortRows pages over seeded rows, ties and mixed types included', () => {
 		for (const seed of seeds) {
 			const { rows, order, offset, limit } = buildSeededPage(seed)
-			const page = new OrderedPage(order, offset, limit)
+			const page = new OrderedPage({ order, offset, limit })
 			for (const row of rows) page.add(row)
 			expect(
 				page.rows.map((row) => row.id),
@@ -31,7 +31,7 @@ describe('OrderedPage', () => {
 	it('holds at most offset + limit rows after each row it is offered', () => {
 		for (const seed of seeds) {
 			const { rows, order, offset, limit } = buildSeededPage(seed)
-			const page = new OrderedPage(order, offset, limit)
+			const page = new OrderedPage({ order, offset, limit })
 			const bound = limit === 0 ? 0 : offset + limit
 			expect(
 				rows.map((row) => {
@@ -53,7 +53,7 @@ describe('OrderedPage', () => {
 		for (const [shape, rows] of shapes.entries()) {
 			for (const direction of ['ascending', 'descending'] as const) {
 				const order: readonly Order[] = [{ column: 'rank', direction }]
-				const page = new OrderedPage(order, 40, 23)
+				const page = new OrderedPage({ order, offset: 40, limit: 23 })
 				for (const row of rows) page.add(row)
 				expect(
 					page.rows.map((row) => row.id),
@@ -73,8 +73,12 @@ describe('OrderedPage', () => {
 			{ id: 'b', rank: 1 },
 			{ id: 'c', rank: 0 },
 		]
-		const descending = new OrderedPage(byRank, 0, 2)
-		const ascending = new OrderedPage([{ column: 'rank', direction: 'ascending' }], 0, 2)
+		const descending = new OrderedPage({ order: byRank, offset: 0, limit: 2 })
+		const ascending = new OrderedPage({
+			order: [{ column: 'rank', direction: 'ascending' }],
+			offset: 0,
+			limit: 2,
+		})
 		for (const row of rows) {
 			descending.add(row)
 			ascending.add(row)
@@ -84,8 +88,8 @@ describe('OrderedPage', () => {
 	})
 
 	it('holds no row for a zero limit and returns none past the held rows', () => {
-		const empty = new OrderedPage(byRank, 3, 0)
-		const short = new OrderedPage(byRank, 3, 2)
+		const empty = new OrderedPage({ order: byRank, offset: 3, limit: 0 })
+		const short = new OrderedPage({ order: byRank, offset: 3, limit: 2 })
 		for (const rank of [5, 4, 3]) {
 			empty.add({ id: String(rank), rank })
 			short.add({ id: String(rank), rank })
@@ -97,11 +101,22 @@ describe('OrderedPage', () => {
 	})
 
 	it('refuses a page that is not a finite nonnegative integer', () => {
-		expect(captureError(() => new OrderedPage(byRank, -1, 1))).toMatchObject({
-			code: 'VALIDATION',
-		})
-		expect(captureError(() => new OrderedPage(byRank, 0, 1.5))).toMatchObject({
-			code: 'VALIDATION',
+		expect(
+			captureError(() => new OrderedPage({ order: byRank, offset: -1, limit: 1 })),
+		).toMatchObject({ code: 'VALIDATION' })
+		expect(
+			captureError(() => new OrderedPage({ order: byRank, offset: 0, limit: 1.5 })),
+		).toMatchObject({ code: 'VALIDATION' })
+	})
+
+	it('refuses a paging option that is no number as a VALIDATION error', () => {
+		const error = captureError(() =>
+			Reflect.construct(OrderedPage, [{ order: byRank, offset: 'x', limit: 1 }]),
+		)
+		expect(isDatabaseError(error) ? error.code : 'not-database').toBe('VALIDATION')
+		expect(isDatabaseError(error) ? error.context : undefined).toMatchObject({
+			reason: 'invalid',
+			path: ['offset'],
 		})
 	})
 })

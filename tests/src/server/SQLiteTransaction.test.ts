@@ -7,7 +7,7 @@ describe('SQLiteTransaction', () => {
 		const schema = new Map(tableSchemas('users').map((table) => [table.name, table]))
 		const identity = {}
 		const identities = new Map([['users', identity]])
-		const transaction = new SQLiteTransaction(schema, identities)
+		const transaction = new SQLiteTransaction({ schema, identities })
 		schema.clear()
 		identities.clear()
 		expect([...transaction.schema.keys()]).toEqual(['users'])

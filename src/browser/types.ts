@@ -3,6 +3,7 @@
 // (`QueryInput`, `TableSchema`, `Row`, …) lives in `@orkestrel/database`; only
 // this driver's access-path shapes are local.
 
+import type { IndexedDBCursorInterface } from '@orkestrel/indexeddb'
 import type { Condition, Key, Row } from '@src/core'
 
 /**
@@ -46,4 +47,25 @@ export interface AccessPosition {
 export interface AccessBatch {
 	readonly rows: readonly Row[]
 	readonly position?: AccessPosition
+}
+
+/**
+ * Represents a migration-owned transaction cursor walk that advances only when its next row is
+ * requested.
+ *
+ * @example
+ * ```ts
+ * import type { IndexedDBMigrationIteratorInterface } from '@orkestrel/database/browser'
+ *
+ * declare const rows: IndexedDBMigrationIteratorInterface
+ * for await (const cursor of rows) cursor.value
+ * ```
+ */
+export interface IndexedDBMigrationIteratorInterface extends AsyncIterableIterator<IndexedDBCursorInterface> {
+	/**
+	 * Reads the store's first cursor on the first call, then continues the cursor it holds.
+	 *
+	 * @returns The next cursor, or a finished result once the store has no further row
+	 */
+	next(): Promise<IteratorResult<IndexedDBCursorInterface>>
 }

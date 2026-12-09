@@ -1,4 +1,4 @@
-import type { TableSchema } from '@src/core'
+import type { TableSchema, TransactionScopeInterface } from '@src/core'
 import { captureError, createRecorder } from '@orkestrel/test'
 import { captureFailure, createInMemoryDriver, isDatabaseError } from '@src/core'
 import { describe, expect, it } from 'vitest'
@@ -56,6 +56,19 @@ describe('register', () => {
 		await context.close()
 		const error = captureError(() => context.register(tableSchemas('posts')))
 		expect(isDatabaseError(error) ? error.code : 'not-database').toBe('CLOSED')
+	})
+})
+
+describe('constructor', () => {
+	it('refuses a name option that is no string as a VALIDATION error', () => {
+		const error = captureError(() =>
+			Reflect.construct(DatabaseContext, [{ driver: createInMemoryDriver(), tables: {}, name: 7 }]),
+		)
+		expect(isDatabaseError(error) ? error.code : 'not-database').toBe('VALIDATION')
+		expect(isDatabaseError(error) ? error.context : undefined).toMatchObject({
+			reason: 'invalid',
+			path: ['name'],
+		})
 	})
 })
 
@@ -271,7 +284,7 @@ describe('transaction', () => {
 
 	it('hands the scope a fresh TransactionScope per attempt', async () => {
 		const context = contextFor('users')
-		const scopes: TransactionScope[] = []
+		const scopes: TransactionScopeInterface[] = []
 		await context.transaction(async (_storage, lifetime) => {
 			scopes.push(lifetime)
 			return { success: true, value: 1 }

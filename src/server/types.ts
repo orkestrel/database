@@ -1,5 +1,9 @@
-import type { DriverInterface } from '@src/core'
-import type { SQLiteValue } from '@orkestrel/sqlite'
+import type { DriverInterface, TableSchema, VersionedDriverInterface } from '@src/core'
+import type {
+	SQLiteDatabaseInterface,
+	SQLiteStatementInterface,
+	SQLiteValue,
+} from '@orkestrel/sqlite'
 
 // The server surface's type domain — the compiled-SQL contract shared between
 // the pure `compilers.ts` (`QueryInput` → SQL) and `SQLiteDriver`. SQL is a
@@ -91,4 +95,121 @@ export interface SQLiteDriverInterface extends DriverInterface {
 	 * ```
 	 */
 	pragma(name: string): SQLiteValue | undefined
+}
+
+/**
+ * Represents one open SQLite connection of the SQLite driver and the prepared statements it
+ * reuses.
+ *
+ * @remarks
+ * `database` is the wrapper connection, for work the statement cache does not serve: a
+ * transaction, a pragma, a statement with no result, and an `iterate` stream. `prepare` returns
+ * the cached statement for a SQL text, preparing and caching it on a miss, and evicts the least
+ * recently used statement past the cache bound.
+ *
+ * @example
+ * ```ts
+ * import type { SQLiteConnectionInterface } from '@orkestrel/database/server'
+ *
+ * declare const connection: SQLiteConnectionInterface
+ * connection.prepare('SELECT 1 AS one') === connection.prepare('SELECT 1 AS one') // true
+ * ```
+ */
+export interface SQLiteConnectionInterface {
+	readonly database: SQLiteDatabaseInterface
+	/**
+	 * Returns the cached statement for a SQL text, preparing and caching it on a miss.
+	 *
+	 * @param sql - The statement text
+	 * @returns The prepared statement
+	 */
+	prepare(sql: string): SQLiteStatementInterface
+}
+
+/**
+ * Represents the candidate schema and table identities of one SQLite transaction.
+ *
+ * @remarks
+ * `schema` maps each table name to its candidate schema and `identities` maps each table name to
+ * the identity object its handle holds. `project` replaces both with the transaction's
+ * projected state.
+ *
+ * @example
+ * ```ts
+ * import type { SQLiteTransactionInterface } from '@orkestrel/database/server'
+ *
+ * declare const transaction: SQLiteTransactionInterface
+ * transaction.project([], new Map())
+ * transaction.schema.size // 0
+ * ```
+ */
+export interface SQLiteTransactionInterface {
+	readonly schema: ReadonlyMap<string, TableSchema>
+	readonly identities: ReadonlyMap<string, object>
+	/**
+	 * Replaces the candidate schema and identities with the transaction's projected state.
+	 *
+	 * @param schema - The projected tables
+	 * @param identities - The projected table identities
+	 */
+	project(schema: readonly TableSchema[], identities: ReadonlyMap<string, object>): void
+}
+
+/**
+ * Represents the isolated memory store and schema of one JSON transaction.
+ *
+ * @remarks
+ * `memory` is the candidate store the transaction works on and throws `CONFLICT` once `stop` has
+ * settled the transaction. `schema` lists the candidate tables and `identities` maps each table
+ * name to the identity object its handle holds. `project` replaces both with the transaction's
+ * projected state.
+ *
+ * @example
+ * ```ts
+ * import type { JSONTransactionInterface } from '@orkestrel/database/server'
+ *
+ * declare const transaction: JSONTransactionInterface
+ * transaction.stop()
+ * // transaction.memory throws CONFLICT after settlement.
+ * ```
+ */
+export interface JSONTransactionInterface {
+	readonly memory: VersionedDriverInterface
+	readonly schema: readonly TableSchema[]
+	readonly identities: ReadonlyMap<string, object>
+	/**
+	 * Replaces the candidate schema and identities with the transaction's projected state.
+	 *
+	 * @param schema - The projected tables
+	 * @param identities - The projected table identities
+	 */
+	project(schema: readonly TableSchema[], identities: ReadonlyMap<string, object>): void
+	/**
+	 * Settles the transaction and releases its memory store.
+	 */
+	stop(): void
+}
+
+/**
+ * Options for one JSON transaction.
+ *
+ * @remarks
+ * `schema` lists the candidate tables and `identities` maps each table name to the identity
+ * object its handle holds.
+ */
+export interface JSONTransactionOptions {
+	readonly schema: readonly TableSchema[]
+	readonly identities: ReadonlyMap<string, object>
+}
+
+/**
+ * Options for one SQLite transaction.
+ *
+ * @remarks
+ * `schema` maps each table name to its candidate schema and `identities` maps each table name to
+ * the identity object its handle holds.
+ */
+export interface SQLiteTransactionOptions {
+	readonly schema: ReadonlyMap<string, TableSchema>
+	readonly identities: ReadonlyMap<string, object>
 }

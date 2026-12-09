@@ -9,6 +9,7 @@ import type {
 	StorageCall,
 	StorageInterface,
 	StorageMember,
+	StorageRecorderInterface,
 	StorageResult,
 } from './types.js'
 import { streamRecordedRows } from './helpers.js'
@@ -42,7 +43,7 @@ import { StreamPage } from './StreamPage.js'
  * tallyCalls(calls, 'scan') // { calls: 1, keys: 0, rows: 2 }
  * ```
  */
-export class StorageRecorder {
+export class StorageRecorder implements StorageRecorderInterface {
 	readonly #source: DriverInterface
 	readonly #driver: DriverInterface
 	readonly #calls: Array<{

@@ -9,7 +9,10 @@ describe('JSONTransaction', () => {
 		await memory.open(tableSchemas('users'))
 		const original = {}
 		const identities = new Map([['users', original]])
-		const transaction = new JSONTransaction(memory, tableSchemas('users'), identities)
+		const transaction = new JSONTransaction(memory, {
+			schema: tableSchemas('users'),
+			identities,
+		})
 		identities.clear()
 		expect(transaction.identities.get('users')).toBe(original)
 		expect(transaction.memory).toBe(memory)

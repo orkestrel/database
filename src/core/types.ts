@@ -4,6 +4,7 @@ import type {
 	FieldPath,
 	Infer,
 	JSONSchema,
+	Result,
 } from '@orkestrel/contract'
 import type { EmitterErrorHandler, EmitterHooks, EmitterInterface } from '@orkestrel/emitter'
 
@@ -176,6 +177,87 @@ export interface AdmissionInterface {
 	 * contains everything already accepted.
 	 */
 	track<R>(operation: () => Promise<R>): Promise<R>
+}
+
+/**
+ * Represents the lifetime boundary of one database transaction callback.
+ *
+ * @remarks
+ * Extends {@link AdmissionInterface}: `accepting` reports whether the scope still admits work and
+ * `track` enters one operation into its ledger. `check` throws `CONFLICT` once the scope has
+ * stopped, `stream` applies the same boundary to each continuation of an async iterable, `stop`
+ * closes admission permanently, and `drain` settles every operation already accepted and rethrows
+ * the first failure one of them recorded.
+ *
+ * @example
+ * ```ts
+ * import type { TransactionScopeInterface } from '@orkestrel/database'
+ *
+ * declare const scope: TransactionScopeInterface
+ * scope.stop()
+ * scope.accepting // false
+ * await scope.drain()
+ * ```
+ */
+export interface TransactionScopeInterface extends AdmissionInterface {
+	/**
+	 * Throws `CONFLICT` when the scope no longer admits work.
+	 */
+	check(): void
+	/**
+	 * Returns an iterable whose every continuation enters the scope's ledger independently.
+	 *
+	 * @param source - The iterable to scope
+	 * @returns The scoped iterable, which ends cleanly once admission closes
+	 */
+	stream<T>(source: AsyncIterable<T>): AsyncIterable<T>
+	/**
+	 * Closes admission permanently; work already accepted continues.
+	 */
+	stop(): void
+	/**
+	 * Settles every operation already accepted, then rethrows the first failure one recorded.
+	 */
+	drain(): Promise<void>
+}
+
+/**
+ * Represents one async iterable scoped to an {@link AdmissionInterface}: each continuation enters
+ * the admission ledger independently, so an idle iterator never delays a settlement or a close.
+ *
+ * @typeParam T - The yielded value type
+ *
+ * @remarks
+ * A continuation requested after admission closes attempts source cleanup exactly once and
+ * leaves the iterator terminal.
+ */
+export interface ScopedIteratorInterface<T> extends AsyncIterableIterator<T> {
+	/**
+	 * Advances the source inside the admission ledger.
+	 */
+	next(): Promise<IteratorResult<T>>
+	/**
+	 * Ends the source early inside the admission ledger.
+	 */
+	return(): Promise<IteratorResult<T>>
+	/**
+	 * Throws an error into the source inside the admission ledger.
+	 *
+	 * @param error - The error to throw into the source
+	 */
+	throw(error?: unknown): Promise<IteratorResult<T>>
+}
+
+/**
+ * Options for one scoped async iterable.
+ *
+ * @remarks
+ * `admission` is the boundary whose ledger each continuation enters, and `ready` runs inside the
+ * tracked continuation before the source advances.
+ */
+export interface ScopedIteratorOptions {
+	readonly admission: AdmissionInterface
+	readonly ready: () => Promise<void>
 }
 
 /** Names a machine-readable {@link DatabaseError} code. */
@@ -573,6 +655,38 @@ export interface DriverInterface extends StorageInterface {
 }
 
 /**
+ * Represents a {@link DriverInterface} that declares its versioning hooks: `migrate`, `metadata`,
+ * and `stamp` are required instead of optional.
+ *
+ * @remarks
+ * Names the driver a caller needs when it applies a {@link MigrationInput}, reads the persisted
+ * {@link DriverMetadata}, or stamps it, without checking each hook for absence. The in-memory
+ * driver implements it.
+ *
+ * @example
+ * ```ts
+ * import type { VersionedDriverInterface } from '@orkestrel/database'
+ *
+ * declare const driver: VersionedDriverInterface
+ * await driver.metadata() // undefined until stamped
+ * ```
+ */
+export interface VersionedDriverInterface extends DriverInterface {
+	/**
+	 * Applies one atomic {@link MigrationInput}.
+	 */
+	migrate(input: MigrationInput): Promise<void>
+	/**
+	 * Reads the persisted {@link DriverMetadata} as a deeply frozen copy.
+	 */
+	metadata(): Promise<DriverMetadata | undefined>
+	/**
+	 * Writes the persisted {@link DriverMetadata}, snapshot at entry.
+	 */
+	stamp(metadata: DriverMetadata): Promise<void>
+}
+
+/**
  * Records the prior row of each key a scope writes or deletes, on its first touch, and restores
  * those keys on request.
  *
@@ -673,6 +787,103 @@ export interface StreamPageInterface {
 	 * @returns True if the row lies past the page's offset; false otherwise
 	 */
 	next(): boolean
+}
+
+/**
+ * Represents one ordered page held as rows arrive: at most `offset + limit` rows, answering what
+ * a sort then a slice answer over the same rows in arrival order.
+ *
+ * @remarks
+ * `count` reads the rows offered so far that the page holds, `rows` reads the held rows past the
+ * offset in order, and `add` offers one row. A zero limit holds no row.
+ *
+ * @example
+ * ```ts
+ * import type { OrderedPageInterface } from '@orkestrel/database'
+ *
+ * declare const page: OrderedPageInterface
+ * page.add({ age: 36 })
+ * page.rows // [{ age: 36 }]
+ * ```
+ */
+export interface OrderedPageInterface {
+	readonly count: number
+	readonly rows: readonly Row[]
+	/**
+	 * Offers one row to the page.
+	 *
+	 * @param row - The row to offer
+	 */
+	add(row: Row): void
+}
+
+/**
+ * Options for one ordered page.
+ *
+ * @remarks
+ * `order` is the sort the page holds rows in, `offset` the rows skipped from the front, and
+ * `limit` the rows held past the offset.
+ */
+export interface OrderedPageOptions {
+	readonly order: readonly Order[]
+	readonly offset: number
+	readonly limit: number
+}
+
+/**
+ * Represents one aggregate folded over rows as they arrive, holding no row.
+ *
+ * @remarks
+ * `value` reads the aggregate so far: a tally for `count`, and `undefined` for any numeric
+ * aggregate over no numeric value.
+ *
+ * @example
+ * ```ts
+ * import type { StreamAggregateInterface } from '@orkestrel/database'
+ *
+ * declare const aggregate: StreamAggregateInterface
+ * aggregate.add({ age: 40 })
+ * aggregate.value // 40
+ * ```
+ */
+export interface StreamAggregateInterface {
+	readonly value: number | undefined
+	/**
+	 * Folds one value into the aggregate.
+	 *
+	 * @param row - The value to fold, which a numeric aggregate skips when it is no record
+	 */
+	add(row: unknown): void
+}
+
+/**
+ * Represents a driver wrapper that records the keys each storage member addresses and the rows it
+ * returns or yields.
+ *
+ * @remarks
+ * `driver` is the recording driver, `source` the driver it wraps, and `calls` every call recorded
+ * so far. `measure` returns the calls one operation made.
+ *
+ * @example
+ * ```ts
+ * import type { StorageRecorderInterface } from '@orkestrel/database'
+ *
+ * declare const recorder: StorageRecorderInterface
+ * const { calls } = await recorder.measure(async () => 42)
+ * calls.length // 0
+ * ```
+ */
+export interface StorageRecorderInterface {
+	readonly driver: DriverInterface
+	readonly source: DriverInterface
+	readonly calls: readonly StorageCall[]
+	/**
+	 * Runs one operation and returns its value with the storage calls invoked while it ran.
+	 *
+	 * @param operation - The operation to observe
+	 * @returns The operation's value and its calls
+	 */
+	measure<R>(operation: () => Promise<R>): Promise<StorageResult<R>>
 }
 
 // === Database
@@ -894,6 +1105,40 @@ export interface DatabaseStorageInterface<T extends TableMap = TableMap> {
 }
 
 /**
+ * Represents a table-only database view bound to one driver transaction scope.
+ *
+ * @typeParam T - The declared table shape map
+ *
+ * @remarks
+ * Adds no member to {@link DatabaseStorageInterface}: it names the scoped view the transaction
+ * callback receives, whose `table` and every table operation throw `CONFLICT` once the owning
+ * scope settles.
+ */
+export interface DatabaseTransactionInterface<
+	T extends TableMap = TableMap,
+> extends DatabaseStorageInterface<T> {}
+
+/**
+ * Options for one transaction-scoped database view.
+ *
+ * @typeParam T - The declared table shape map
+ *
+ * @remarks
+ * `contract` resolves a table's compiled contract, `columns` its column schemas, and `primary`
+ * holds the per-table primary-key overrides. `generator` is the key-generation override of
+ * {@link DatabaseOptions.generator}, `error` the listener-error handler the view's tables use, and
+ * `scope` the lifetime boundary every table operation checks.
+ */
+export interface DatabaseTransactionOptions<T extends TableMap = TableMap> {
+	readonly contract: <K extends keyof T & string>(name: K) => ContractInterface<RowOf<T[K]>>
+	readonly columns: (name: string) => ReadonlyMap<string, ColumnSchema>
+	readonly primary: PrimaryMap
+	readonly generator?: KeyFunction
+	readonly error?: EmitterErrorHandler
+	readonly scope: TransactionScopeInterface
+}
+
+/**
  * Represents a database — the ergonomic entry point that owns the driver and its tables.
  *
  * @remarks
@@ -938,7 +1183,7 @@ export interface DatabaseInterface<
 	 */
 	close(): Promise<void>
 	/**
-	 * Runs a scope over a {@link DatabaseStorageInterface}, committing when the callback
+	 * Runs a scope over a {@link DatabaseTransactionInterface}, committing when the callback
 	 * fulfills and rolling back when it rejects.
 	 *
 	 * @remarks
@@ -948,7 +1193,7 @@ export interface DatabaseInterface<
 	 * checked once, at entry.
 	 */
 	transaction<R>(
-		scope: (transaction: DatabaseStorageInterface<T>) => Promise<R>,
+		scope: (transaction: DatabaseTransactionInterface<T>) => Promise<R>,
 		options?: OperationOptions,
 	): Promise<R>
 	/**
@@ -981,6 +1226,77 @@ export interface DatabaseInterface<
 	migrate(deployed: readonly TableSchema[], options?: OperationOptions): Promise<Migration>
 }
 
+/**
+ * Represents the shared state behind every typed view of one database: its driver, merged
+ * physical schema, lifecycle, observation, migration, and single transaction admission.
+ *
+ * @remarks
+ * Extends {@link AdmissionInterface}: `accepting` is false once the database closes or while a
+ * transaction is active, and `track` enters one operation into the context's ledger. `register`
+ * merges a schema before opening starts, `connect` opens the driver once and reconciles its
+ * stored version, and `open`, `close`, `transaction`, and `migrate` carry the lifecycle behind
+ * the matching {@link DatabaseInterface} members.
+ *
+ * @example
+ * ```ts
+ * import type { DatabaseContextInterface } from '@orkestrel/database'
+ *
+ * declare const context: DatabaseContextInterface
+ * context.register([])
+ * await context.open()
+ * context.status // 'open'
+ * ```
+ */
+export interface DatabaseContextInterface extends AdmissionInterface {
+	readonly driver: DriverInterface
+	readonly emitter: EmitterInterface<DatabaseEventMap>
+	readonly error: EmitterErrorHandler | undefined
+	readonly name: string
+	readonly status: DatabaseStatus
+	readonly version: number | undefined
+	/**
+	 * Merges tables into the physical schema before the driver opens.
+	 *
+	 * @param schema - The tables to register
+	 */
+	register(schema: readonly TableSchema[]): void
+	/**
+	 * Connects the driver, refused while a transaction is active.
+	 */
+	open(): Promise<void>
+	/**
+	 * Closes the database and releases its driver, refused while a transaction is active.
+	 */
+	close(): Promise<void>
+	/**
+	 * Connects the driver once and reconciles its stored version.
+	 */
+	connect(): Promise<void>
+	/**
+	 * Runs a scope over a driver transaction, committing when the scope returns a success outcome
+	 * and rolling back when it returns a failure.
+	 *
+	 * @param scope - The callback over the scoped storage and its lifetime
+	 * @param options - Optional abort signal, checked at entry
+	 * @returns The scope's value
+	 */
+	transaction<R>(
+		scope: (
+			storage: StorageInterface,
+			lifetime: TransactionScopeInterface,
+		) => Promise<Result<R, unknown>>,
+		options?: OperationOptions,
+	): Promise<R>
+	/**
+	 * Applies a caller-supplied deployed schema before the database opens.
+	 *
+	 * @param deployed - The deployed schema
+	 * @param options - Optional abort signal, checked at entry
+	 * @returns The applied {@link Migration} plan
+	 */
+	migrate(deployed: readonly TableSchema[], options?: OperationOptions): Promise<Migration>
+}
+
 // === Table
 
 /**
@@ -995,6 +1311,32 @@ export interface DatabaseInterface<
 export interface DatabaseTableOptions {
 	readonly on?: EmitterHooks<TableEventMap>
 	readonly error?: EmitterErrorHandler
+}
+
+/**
+ * Options for constructing one table handle.
+ *
+ * @typeParam T - The row type the table holds
+ *
+ * @remarks
+ * `ready` readies the owning database before an operation, `driver` is the storage the handle
+ * reads and writes, `name` is the table's name, `primary` its primary-key column, `contract` its
+ * compiled contract, and `columns` its column schemas. `generator` is the key-generation override
+ * of {@link DatabaseOptions.generator}. `on` and `error` come from {@link DatabaseTableOptions}:
+ * `on` carries the handle's initial listeners, and `error` is the resolved listener-error handler,
+ * which the caller sets to the table's own handler or else the database's. `admission` is the
+ * boundary that admits and tracks the handle's operations and scopes its streams: the database
+ * for a root handle, or the transaction scope for a transaction handle.
+ */
+export interface TableHandleOptions<T = Row> extends DatabaseTableOptions {
+	readonly ready: () => Promise<void>
+	readonly driver: StorageInterface
+	readonly name: string
+	readonly primary: string
+	readonly contract: ContractInterface<T>
+	readonly columns: ReadonlyMap<string, ColumnSchema>
+	readonly generator?: KeyFunction
+	readonly admission: AdmissionInterface
 }
 
 /**
@@ -1257,6 +1599,25 @@ export interface QueryInterface<T = Row> {
 	aggregate(operation: AggregateOperation, column: FieldPath): Promise<number | undefined>
 }
 
+/**
+ * Options for one fluent query over a table.
+ *
+ * @typeParam T - The row type the query yields
+ *
+ * @remarks
+ * `admit` admits one raw input as a {@link QueryInput}, `aggregate` admits one raw input and one
+ * raw aggregate as an aggregate {@link ReadInput}, and `select` reads the rows an input matches
+ * that `accept` keeps.
+ */
+export interface QueryOptions<T = Row> {
+	readonly admit: (input: unknown) => QueryInput
+	readonly aggregate: (
+		input: unknown,
+		aggregate: unknown,
+	) => ReadInput & { readonly aggregate: Aggregate }
+	readonly select: (input: QueryInput, accept: (row: T) => boolean) => Promise<readonly T[]>
+}
+
 // === Cursor
 
 /**
@@ -1291,4 +1652,23 @@ export interface CursorInterface<T = Row> {
 	 * Closes the cursor terminally, so every later operation is a no-op.
 	 */
 	close(): void
+}
+
+/**
+ * Options for one cursor over a table's rows.
+ *
+ * @typeParam T - The row type the cursor yields
+ *
+ * @remarks
+ * `read` reads one row by key, `update` merges changes into one row, and `remove` deletes one
+ * row; each acts through the owning table. `track` enters one operation into the owning
+ * admission ledger. `initial` opens the cursor on its first row; default: `false`, so the first
+ * `next` call reaches the first row.
+ */
+export interface CursorOptions<T = Row> {
+	readonly read: (key: Key) => Promise<T | undefined>
+	readonly update: (key: Key, changes: Partial<T>) => Promise<boolean>
+	readonly remove: (key: Key) => Promise<boolean>
+	readonly track: <R>(operation: () => Promise<R>) => Promise<R>
+	readonly initial?: boolean
 }

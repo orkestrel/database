@@ -48,6 +48,12 @@ export class IndexedDBBatchIterator implements AsyncIterableIterator<readonly Ro
 		return this
 	}
 
+	/**
+	 * Reads the next batch past the position the previous batch reports, finishing after a batch
+	 * with no position, an empty batch, or the row limit.
+	 *
+	 * @returns The next batch of rows, or a finished result
+	 */
 	async next(): Promise<IteratorResult<readonly Row[]>> {
 		const size = Math.min(STREAM_BATCH_SIZE, this.#limit - this.#count)
 		if (size <= 0 || (this.#batch !== undefined && this.#batch.position === undefined)) {

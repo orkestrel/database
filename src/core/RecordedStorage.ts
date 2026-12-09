@@ -41,6 +41,13 @@ export class RecordedStorage implements StorageInterface {
 		this.#record = record
 	}
 
+	/**
+	 * Reads one row by key, or one row per key for a list, reporting the keys and the rows returned.
+	 *
+	 * @param table - The table to read
+	 * @param keys - One key, or a list of keys
+	 * @returns The row, or one row per listed key
+	 */
 	read(table: string, key: Key): Promise<Row | undefined>
 	read(table: string, keys: readonly Key[]): Promise<ReadonlyArray<Row | undefined>>
 	async read(
@@ -58,6 +65,15 @@ export class RecordedStorage implements StorageInterface {
 		return found
 	}
 
+	/**
+	 * Writes one row at a key, or each listed row at the key of the same position, reporting the
+	 * keys addressed.
+	 *
+	 * @param table - The table to write
+	 * @param keys - One key, or the keys of the rows
+	 * @param rows - One row, or the rows in key order
+	 * @param options - Optional abort signal
+	 */
 	write(
 		table: string,
 		keys: readonly Key[],
@@ -85,6 +101,15 @@ export class RecordedStorage implements StorageInterface {
 		})
 	}
 
+	/**
+	 * Inserts one row at a key, or each listed row at the key of the same position, reporting the
+	 * keys addressed.
+	 *
+	 * @param table - The table to write
+	 * @param keys - One key, or the keys of the rows
+	 * @param rows - One row, or the rows in key order
+	 * @param options - Optional abort signal
+	 */
 	insert(
 		table: string,
 		keys: readonly Key[],
@@ -112,6 +137,14 @@ export class RecordedStorage implements StorageInterface {
 		})
 	}
 
+	/**
+	 * Deletes one row by key, or each listed row, reporting the keys addressed.
+	 *
+	 * @param table - The table to delete from
+	 * @param keys - One key, or a list of keys
+	 * @param options - Optional abort signal
+	 * @returns Whether the row existed, or one answer per listed key
+	 */
 	delete(table: string, key: Key, options?: OperationOptions): Promise<boolean>
 	delete(
 		table: string,
@@ -129,15 +162,32 @@ export class RecordedStorage implements StorageInterface {
 			: this.#source.delete(table, keys, options)
 	}
 
+	/**
+	 * Lists a table's keys, reporting the rows counted as the keys returned.
+	 *
+	 * @param table - The table to list
+	 * @returns The table's keys
+	 */
 	keys(table: string): Promise<readonly Key[]> {
 		this.#report('keys', 0)
 		return this.#source.keys(table)
 	}
 
+	/**
+	 * Iterates a table's rows, reporting each row the consumer pulls.
+	 *
+	 * @param table - The table to scan
+	 * @returns The table's rows
+	 */
 	scan(table: string): AsyncIterable<Row> {
 		return streamRecordedRows(this.#source.scan(table), this.#report('scan', 0))
 	}
 
+	/**
+	 * Empties a table, reporting the call.
+	 *
+	 * @param table - The table to empty
+	 */
 	clear(table: string): Promise<void> {
 		this.#report('clear', 0)
 		return this.#source.clear(table)

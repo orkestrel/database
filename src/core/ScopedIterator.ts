@@ -1,4 +1,4 @@
-import type { AdmissionInterface } from './types.js'
+import type { AdmissionInterface, ScopedIteratorInterface, ScopedIteratorOptions } from './types.js'
 import { attempt } from '@orkestrel/contract'
 
 /**
@@ -12,17 +12,23 @@ import { attempt } from '@orkestrel/contract'
  * a transaction-scoped stream does nothing. A continuation requested after
  * admission closes attempts source cleanup exactly once and leaves the iterator
  * terminal.
+ *
+ * @example
+ * ```ts
+ * const iterator = new ScopedIterator(source, { admission, ready: () => Promise.resolve() })
+ * for await (const row of iterator) row
+ * ```
  */
-export class ScopedIterator<T> implements AsyncIterableIterator<T> {
+export class ScopedIterator<T> implements ScopedIteratorInterface<T> {
 	readonly #source: AsyncIterator<T>
 	readonly #admission: AdmissionInterface
 	readonly #ready: () => Promise<void>
 	#cleaned = false
 
-	constructor(source: AsyncIterable<T>, admission: AdmissionInterface, ready: () => Promise<void>) {
+	constructor(source: AsyncIterable<T>, options: ScopedIteratorOptions) {
 		this.#source = source[Symbol.asyncIterator]()
-		this.#admission = admission
-		this.#ready = ready
+		this.#admission = options.admission
+		this.#ready = options.ready
 	}
 
 	[Symbol.asyncIterator](): AsyncIterableIterator<T> {

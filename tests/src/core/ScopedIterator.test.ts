@@ -15,7 +15,7 @@ describe('ScopedIterator', () => {
 			},
 		})
 		const scope = new TransactionScope()
-		const iterator = new ScopedIterator(source, scope, ready)
+		const iterator = new ScopedIterator(source, { admission: scope, ready })
 		const continuation = iterator.next()
 		await entered.promise
 		scope.stop()
@@ -41,7 +41,7 @@ describe('ScopedIterator', () => {
 			},
 		})
 		const scope = new TransactionScope()
-		const iterator = new ScopedIterator(source, scope, ready)
+		const iterator = new ScopedIterator(source, { admission: scope, ready })
 		const continuation = iterator.return()
 		await entered.promise
 		scope.stop()
@@ -66,7 +66,7 @@ describe('ScopedIterator', () => {
 			},
 		})
 		const scope = new TransactionScope()
-		const iterator = new ScopedIterator(source, scope, ready)
+		const iterator = new ScopedIterator(source, { admission: scope, ready })
 
 		await expect(iterator.return()).resolves.toEqual({ done: true, value: undefined })
 		await expect(iterator.next()).resolves.toEqual({ done: true, value: undefined })
@@ -87,7 +87,7 @@ describe('ScopedIterator', () => {
 			},
 		})
 		const scope = new TransactionScope()
-		const iterator = new ScopedIterator(source, scope, ready)
+		const iterator = new ScopedIterator(source, { admission: scope, ready })
 		const continuation = iterator.throw(reason)
 		scope.stop()
 		await expect(continuation).rejects.toBe(reason)
@@ -105,7 +105,7 @@ describe('ScopedIterator', () => {
 				throw new Error('cleanup failed')
 			},
 		})
-		const iterator = new ScopedIterator(source, new TransactionScope(), ready)
+		const iterator = new ScopedIterator(source, { admission: new TransactionScope(), ready })
 		await expect(iterator.throw(reason)).rejects.toBe(reason)
 	})
 
@@ -126,7 +126,7 @@ describe('ScopedIterator', () => {
 			},
 		})
 		const scope = new TransactionScope()
-		const iterator = new ScopedIterator(source, scope, ready)
+		const iterator = new ScopedIterator(source, { admission: scope, ready })
 		const continuation = iterator.throw(reason)
 		await entered.promise
 		scope.stop()
@@ -145,8 +145,7 @@ describe('ScopedIterator', () => {
 					return { done: false, value: 1 }
 				},
 			}),
-			scope,
-			ready,
+			{ admission: scope, ready },
 		)
 		await expect(iterator.return()).resolves.toEqual({ done: true, value: undefined })
 		scope.stop()
@@ -162,8 +161,7 @@ describe('ScopedIterator', () => {
 					throw reason
 				},
 			}),
-			scope,
-			ready,
+			{ admission: scope, ready },
 		)
 		const continuation = iterator.next()
 		scope.stop()
@@ -185,8 +183,7 @@ describe('ScopedIterator', () => {
 					return { done: false, value: calls.count }
 				},
 			}),
-			scope,
-			ready,
+			{ admission: scope, ready },
 		)
 		await expect(scope.drain()).resolves.toBeUndefined()
 		const one = iterator.next()
@@ -211,7 +208,7 @@ describe('ScopedIterator', () => {
 			},
 		})
 		const scope = new TransactionScope()
-		const iterator = new ScopedIterator(source, scope, ready)
+		const iterator = new ScopedIterator(source, { admission: scope, ready })
 		scope.stop()
 		await expect(scope.drain()).resolves.toBeUndefined()
 		await expect(iterator.next()).rejects.toMatchObject({ code: 'CONFLICT' })
@@ -234,9 +231,11 @@ describe('ScopedIterator', () => {
 					return { done: true, value: undefined }
 				},
 			}),
-			scope,
-			async () => {
-				order.push('ready')
+			{
+				admission: scope,
+				ready: async () => {
+					order.push('ready')
+				},
 			},
 		)
 		await expect(iterator.next()).resolves.toEqual({ done: false, value: 1 })
@@ -256,8 +255,7 @@ describe('ScopedIterator', () => {
 					return { done: false, value: 1 }
 				},
 			}),
-			scope,
-			() => Promise.reject(reason),
+			{ admission: scope, ready: () => Promise.reject(reason) },
 		)
 		const continuation = iterator.next()
 		scope.stop()

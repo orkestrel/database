@@ -2,9 +2,17 @@ import type {
 	IndexedDBCursorInterface,
 	IndexedDBTransactionStoreInterface,
 } from '@orkestrel/indexeddb'
+import type { IndexedDBMigrationIteratorInterface } from './types.js'
 
-/** Advances a migration-owned transaction cursor only when its next row is requested. */
-export class IndexedDBMigrationIterator implements AsyncIterableIterator<IndexedDBCursorInterface> {
+/**
+ * Advances a migration-owned transaction cursor only when its next row is requested.
+ *
+ * @example
+ * ```ts
+ * for await (const cursor of new IndexedDBMigrationIterator(store)) cursor.value
+ * ```
+ */
+export class IndexedDBMigrationIterator implements IndexedDBMigrationIteratorInterface {
 	readonly #store: IndexedDBTransactionStoreInterface
 	#cursor: IndexedDBCursorInterface | null | undefined
 

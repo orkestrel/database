@@ -1,7 +1,7 @@
 import type { Result } from '@orkestrel/contract'
 import type { EmitterErrorHandler, EmitterInterface } from '@orkestrel/emitter'
 import type {
-	AdmissionInterface,
+	DatabaseContextInterface,
 	DatabaseEventMap,
 	DatabaseOptions,
 	DatabaseStatus,
@@ -12,13 +12,21 @@ import type {
 	OperationOptions,
 	StorageInterface,
 	TableSchema,
+	TransactionScopeInterface,
 } from './types.js'
-import { attempt, isRecord } from '@orkestrel/contract'
+import {
+	attempt,
+	defaultOption,
+	isRecord,
+	isString,
+	pickDefined,
+	resolveOptionFields,
+} from '@orkestrel/contract'
 import { Emitter } from '@orkestrel/emitter'
 import { DatabaseError } from './errors.js'
 import { normalizeDriverSchema } from './cloners.js'
 import { planMigration } from './compilers.js'
-import { checkAbort, equalsValue } from './helpers.js'
+import { checkAbort, deriveOptionError, equalsValue } from './helpers.js'
 import { StorageJournal } from './StorageJournal.js'
 import { TransactionScope } from './TransactionScope.js'
 
@@ -27,10 +35,18 @@ import { TransactionScope } from './TransactionScope.js'
  *
  * @remarks
  * A context owns the driver, merged physical schema, lifecycle, observation,
- * migration, and single transaction admission. It is deliberately omitted from
- * the public barrel; {@link Database} is the consumer-facing typed view.
+ * migration, and single transaction admission. {@link Database} is the
+ * consumer-facing typed view over it.
+ *
+ * @example
+ * ```ts
+ * const context = new DatabaseContext({ driver: createInMemoryDriver(), tables: {} })
+ * context.register([])
+ * await context.open()
+ * context.status // 'open'
+ * ```
  */
-export class DatabaseContext implements AdmissionInterface {
+export class DatabaseContext implements DatabaseContextInterface {
 	readonly #driver: DriverInterface
 	readonly #name: string
 	readonly #version: number | undefined
@@ -38,20 +54,24 @@ export class DatabaseContext implements AdmissionInterface {
 	readonly #emitter: Emitter<DatabaseEventMap>
 	readonly #operations = new Set<Promise<unknown>>()
 	#schema: readonly TableSchema[] = []
-	readonly #transactions = new Set<TransactionScope>()
+	readonly #transactions = new Set<TransactionScopeInterface>()
 	#status: DatabaseStatus = 'idle'
 	#ready: Promise<void> | undefined
 	#failure: { readonly error: unknown } | undefined
 
 	constructor(options: DatabaseOptions) {
+		const { name } = resolveOptionFields(
+			{ name: options.name },
+			{ name: defaultOption(isString, 'database') },
+			{ refuse: deriveOptionError },
+		)
 		this.#driver = options.driver
-		this.#name = options.name ?? 'database'
+		this.#name = name
 		this.#version = options.version
 		this.#error = options.error
-		this.#emitter = new Emitter<DatabaseEventMap>({
-			...(options.on === undefined ? {} : { on: options.on }),
-			...(options.error === undefined ? {} : { error: options.error }),
-		})
+		this.#emitter = new Emitter<DatabaseEventMap>(
+			pickDefined({ on: options.on, error: options.error }),
+		)
 	}
 
 	get driver(): DriverInterface {
@@ -181,12 +201,15 @@ export class DatabaseContext implements AdmissionInterface {
 	}
 
 	async transaction<R>(
-		scope: (storage: StorageInterface, lifetime: TransactionScope) => Promise<Result<R, unknown>>,
+		scope: (
+			storage: StorageInterface,
+			lifetime: TransactionScopeInterface,
+		) => Promise<Result<R, unknown>>,
 		options?: OperationOptions,
 	): Promise<R> {
 		checkAbort(options?.signal)
 		this.#admit()
-		const lifetime = new TransactionScope()
+		const lifetime: TransactionScopeInterface = new TransactionScope()
 		this.#transactions.add(lifetime)
 		try {
 			await this.#drain()

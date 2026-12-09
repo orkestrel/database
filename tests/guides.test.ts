@@ -24,25 +24,11 @@ const MODULES = Object.freeze({
 /**
  * Declarations deliberately kept out of the barrel, as `computeSymbolKey` strings.
  *
- * `Cursor`, `DatabaseContext`, `DatabaseTransaction`, `Query`,
- * `ScopedIterator`, `Table`, and `TransactionScope` are each exported from their
- * own implementation file (one-class-per-file) but never star-exported from their face's
- * `index.ts`, so they are unreachable through the published barrel — only their `*Interface`
- * counterparts are. Naming them here is what makes that intentional rather than forgotten — and
- * the assertion that follows it fails when a name here stops being stranded, so the list cannot rot.
+ * Empty: every class is star-exported from its face's `index.ts` and implements its declared
+ * `*Interface`. The assertion that follows it fails when a name listed here stops being stranded,
+ * so a name added here cannot rot.
  */
-const INTERNAL: readonly string[] = Object.freeze([
-	'class Cursor',
-	'class DatabaseContext',
-	'class DatabaseTransaction',
-	'class IndexedDBMigrationIterator',
-	'class OrderedPage',
-	'class Query',
-	'class ScopedIterator',
-	'class StreamAggregate',
-	'class Table',
-	'class TransactionScope',
-])
+const INTERNAL: readonly string[] = Object.freeze([])
 
 await new GuideCommand({
 	root: new URL('../', import.meta.url),
@@ -715,7 +701,11 @@ await new GuideCommand({
 				).not.toThrow()
 			}, 60_000)
 
-			it('keeps table, query, and transaction implementations internal', () => {
+			it('documents declared source behavior in parity with its interfaces', () => {
+				expect(report.declarations.filter((finding) => finding.spec === entry.spec)).toEqual([])
+			})
+
+			it('exports every class through its face barrel beside its interface', () => {
 				const identifiers = normalizeDirectories(entry.source).map((directory) =>
 					posix.join(directory, 'index.ts'),
 				)
@@ -725,13 +715,25 @@ await new GuideCommand({
 						(symbol) => symbol.name,
 					),
 				)
-				expect(names).not.toContain('Table')
-				expect(names).not.toContain('Query')
-				expect(names).not.toContain('DatabaseTransaction')
-				expect(names).not.toContain('ScopedIterator')
-				expect(names).not.toContain('TransactionScope')
-				expect(names).toContain('TableInterface')
-				expect(names).toContain('QueryInterface')
+				for (const name of [
+					'Cursor',
+					'DatabaseContext',
+					'DatabaseTransaction',
+					'IndexedDBMigrationIterator',
+					'JSONTransaction',
+					'OrderedPage',
+					'Query',
+					'ScopedIterator',
+					'SQLiteConnection',
+					'SQLiteTransaction',
+					'StorageRecorder',
+					'StreamAggregate',
+					'Table',
+					'TransactionScope',
+				]) {
+					expect(names).toContain(name)
+					expect(names).toContain(`${name}Interface`)
+				}
 				expect(source.methods('TableInterface').map((method) => method.name)).toContain('count')
 				expect(source.methods('QueryInterface').map((method) => method.name)).toContain('count')
 			})

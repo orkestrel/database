@@ -5,9 +5,9 @@ import type {
 	FieldPath,
 	Guard,
 } from '@orkestrel/contract'
-import type { EmitterErrorHandler, EmitterInterface } from '@orkestrel/emitter'
-import type { DatabaseContext } from './DatabaseContext.js'
+import type { EmitterInterface } from '@orkestrel/emitter'
 import type {
+	AdmissionInterface,
 	Aggregate,
 	AggregateOperation,
 	ColumnSchema,
@@ -20,11 +20,10 @@ import type {
 	ReadInput,
 	Row,
 	TableEventMap,
+	TableHandleOptions,
 	TableInterface,
-	DatabaseTableOptions,
 	StorageInterface,
 } from './types.js'
-import type { TransactionScope } from './TransactionScope.js'
 import {
 	admitValue,
 	attempt,
@@ -35,6 +34,7 @@ import {
 	isArray,
 	isRecord,
 	isString,
+	pickDefined,
 } from '@orkestrel/contract'
 import { Emitter } from '@orkestrel/emitter'
 import { cloneQueryInput, cloneQueryPart } from './cloners.js'
@@ -97,41 +97,25 @@ export class Table<T = Row> implements TableInterface<T> {
 	readonly #columns: ReadonlyMap<string, ColumnSchema>
 	readonly #guard: Guard<T>
 	readonly #generate: KeyFunction | undefined
-	readonly #context: DatabaseContext | undefined
-	readonly #scope: TransactionScope | undefined
+	readonly #admission: AdmissionInterface
 	// The push observation surface — owned, never inherited. The emitter isolates a
 	// listener throw (routing it to the `error` handler), so it can never escape into a write
 	// or a transaction.
 	readonly #emitter: Emitter<TableEventMap>
 
-	constructor(
-		ready: () => Promise<void>,
-		driver: StorageInterface,
-		name: string,
-		key: string,
-		contract: ContractInterface<T>,
-		columns: ReadonlyMap<string, ColumnSchema>,
-		generate: KeyFunction | undefined,
-		options: DatabaseTableOptions | undefined,
-		error: EmitterErrorHandler | undefined,
-		context?: DatabaseContext,
-		scope?: TransactionScope,
-	) {
-		this.#ready = ready
-		this.#driver = driver
-		this.#name = name
-		this.#key = key
-		this.#contract = contract
-		this.#columns = columns
-		this.#guard = contract.is
-		this.#generate = generate
-		this.#context = context
-		this.#scope = scope
-		const handler = options?.error ?? error
-		this.#emitter = new Emitter<TableEventMap>({
-			...(options?.on === undefined ? {} : { on: options.on }),
-			...(handler === undefined ? {} : { error: handler }),
-		})
+	constructor(options: TableHandleOptions<T>) {
+		this.#ready = options.ready
+		this.#driver = options.driver
+		this.#name = options.name
+		this.#key = options.primary
+		this.#contract = options.contract
+		this.#columns = options.columns
+		this.#guard = options.contract.is
+		this.#generate = options.generator
+		this.#admission = options.admission
+		this.#emitter = new Emitter<TableEventMap>(
+			pickDefined({ on: options.on, error: options.error }),
+		)
 	}
 
 	get emitter(): EmitterInterface<TableEventMap> {
@@ -258,9 +242,10 @@ export class Table<T = Row> implements TableInterface<T> {
 	 * @returns An async iterable of matching rows
 	 */
 	scan(input?: QueryInput, options?: OperationOptions): AsyncIterable<T> {
-		const source = this.#scan(input, options)
-		if (this.#context !== undefined) return new ScopedIterator(source, this.#context, this.#ready)
-		return this.#scope === undefined ? source : this.#scope.stream(source)
+		return new ScopedIterator(this.#scan(input, options), {
+			admission: this.#admission,
+			ready: this.#ready,
+		})
 	}
 
 	set(row: T, options?: OperationOptions): Promise<Key>
@@ -335,29 +320,27 @@ export class Table<T = Row> implements TableInterface<T> {
 	}
 
 	query(): QueryInterface<T> {
-		return new Query<T>(
-			this,
-			(input) => this.#admit(input),
-			(input, aggregate) => this.#admit(input, aggregate),
-			(input, accept) =>
+		return new Query<T>(this, {
+			admit: (input) => this.#admit(input),
+			aggregate: (input, aggregate) => this.#admit(input, aggregate),
+			select: (input, accept) =>
 				this.#track(async () => {
 					await this.#ready()
 					return this.#collect(this.#admit(input), undefined, accept)
 				}),
-		)
+		})
 	}
 
 	cursor(): Promise<CursorInterface<T>> {
 		return this.#track(async () => {
 			await this.#ready()
-			const cursor = new Cursor<T>(
-				await this.#driver.keys(this.#name),
-				(key) => this.#readCursor(key),
-				(key, changes) => this.#updateCursor(key, changes),
-				(key) => this.#deleteCursor(key),
-				(operation) => this.#track(operation),
-				true,
-			)
+			const cursor = new Cursor<T>(await this.#driver.keys(this.#name), {
+				read: (key) => this.#readCursor(key),
+				update: (key, changes) => this.#updateCursor(key, changes),
+				remove: (key) => this.#deleteCursor(key),
+				track: (operation) => this.#track(operation),
+				initial: true,
+			})
 			await cursor.next()
 			return cursor
 		})
@@ -780,7 +763,6 @@ export class Table<T = Row> implements TableInterface<T> {
 	}
 
 	#track<R>(operation: () => Promise<R>): Promise<R> {
-		if (this.#context !== undefined) return this.#context.track(operation)
-		return this.#scope === undefined ? operation() : this.#scope.track(operation)
+		return this.#admission.track(operation)
 	}
 }

@@ -4,6 +4,7 @@ import {
 	applyQuery,
 	captureFailure,
 	collectScalars,
+	deriveOptionError,
 	applyKeys,
 	buildBatch,
 	computeFirstIndexes,
@@ -92,6 +93,16 @@ describe('captureFailure', () => {
 		).toBe(reason)
 		expect(await captureFailure(() => Promise.resolve('success'))).toBeUndefined()
 		expect(await captureFailure(() => Promise.reject(undefined))).toBeUndefined()
+	})
+})
+
+describe('deriveOptionError', () => {
+	it('derives a VALIDATION DatabaseError naming the fault reason and path', () => {
+		const error = deriveOptionError({ reason: 'missing', path: ['limit'], key: 'limit' })
+		expect(isDatabaseError(error)).toBe(true)
+		expect(error.code).toBe('VALIDATION')
+		expect(error.context).toEqual({ reason: 'missing', path: ['limit'] })
+		expect(error.message).toContain('limit')
 	})
 })
 

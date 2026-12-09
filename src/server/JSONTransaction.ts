@@ -1,4 +1,5 @@
-import type { InMemoryDriver, TableSchema } from '@src/core'
+import type { JSONTransactionInterface, JSONTransactionOptions } from './types.js'
+import type { TableSchema, VersionedDriverInterface } from '@src/core'
 import { DatabaseError } from '@src/core'
 
 /**
@@ -6,27 +7,26 @@ import { DatabaseError } from '@src/core'
  *
  * @example
  * ```ts
- * const transaction = new JSONTransaction(new InMemoryDriver(), [], new Map())
+ * const transaction = new JSONTransaction(new InMemoryDriver(), {
+ * 	schema: [],
+ * 	identities: new Map(),
+ * })
  * transaction.stop()
  * // transaction.memory throws CONFLICT after settlement.
  * ```
  */
-export class JSONTransaction {
-	#memory: InMemoryDriver | undefined
+export class JSONTransaction implements JSONTransactionInterface {
+	#memory: VersionedDriverInterface | undefined
 	#schema: readonly TableSchema[]
 	#identities: ReadonlyMap<string, object>
 
-	constructor(
-		memory: InMemoryDriver,
-		schema: readonly TableSchema[],
-		identities: ReadonlyMap<string, object>,
-	) {
+	constructor(memory: VersionedDriverInterface, options: JSONTransactionOptions) {
 		this.#memory = memory
-		this.#schema = schema
-		this.#identities = new Map(identities)
+		this.#schema = options.schema
+		this.#identities = new Map(options.identities)
 	}
 
-	get memory(): InMemoryDriver {
+	get memory(): VersionedDriverInterface {
 		if (this.#memory === undefined)
 			throw new DatabaseError('CONFLICT', 'Transaction scope has settled')
 		return this.#memory

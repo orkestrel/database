@@ -1,5 +1,5 @@
 import type { FieldPath } from '@orkestrel/contract'
-import type { AggregateOperation } from './types.js'
+import type { Aggregate, AggregateOperation, StreamAggregateInterface } from './types.js'
 import { isRecord, parseNumber, preview, resolveField } from '@orkestrel/contract'
 import { AGGREGATE_OPERATIONS } from './constants.js'
 import { DatabaseError } from './errors.js'
@@ -18,20 +18,21 @@ import { isAggregateOperation } from './validators.js'
  *
  * @example
  * ```ts
- * const aggregate = new StreamAggregate('sum', 'age')
+ * const aggregate = new StreamAggregate({ operation: 'sum', column: 'age' })
  * aggregate.add({ age: 40 })
  * aggregate.add({ age: '2' })
  * aggregate.value // 42
  * ```
  */
-export class StreamAggregate {
+export class StreamAggregate implements StreamAggregateInterface {
 	readonly #operation: AggregateOperation
 	readonly #column: FieldPath
 	#count = 0
 	#numbers = 0
 	#result: number
 
-	constructor(operation: AggregateOperation, column: FieldPath) {
+	constructor(aggregate: Aggregate) {
+		const { operation, column } = aggregate
 		if (!isAggregateOperation(operation)) {
 			throw new DatabaseError(
 				'VALIDATION',

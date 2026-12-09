@@ -1,4 +1,6 @@
-import type { CursorInterface, Key, Row } from './types.js'
+import type { CursorInterface, CursorOptions, Key, Row } from './types.js'
+import { defaultOption, isBoolean, resolveOptionFields } from '@orkestrel/contract'
+import { deriveOptionError } from './helpers.js'
 
 /**
  * Walks a table's rows forward for bulk in-place mutation.
@@ -21,19 +23,18 @@ export class Cursor<T = Row> implements CursorInterface<T> {
 	#closed = false
 	#initial: boolean
 
-	constructor(
-		keys: readonly Key[],
-		read: (key: Key) => Promise<T | undefined>,
-		update: (key: Key, changes: Partial<T>) => Promise<boolean>,
-		remove: (key: Key) => Promise<boolean>,
-		track: <R>(operation: () => Promise<R>) => Promise<R>,
-		initial = false,
-	) {
+	constructor(keys: readonly Key[], options: CursorOptions<T>) {
+		// The callbacks pass through from the typed options; only `initial` resolves.
+		const { initial } = resolveOptionFields(
+			{ initial: options.initial },
+			{ initial: defaultOption(isBoolean, false) },
+			{ refuse: deriveOptionError },
+		)
 		this.#keys = keys
-		this.#read = read
-		this.#update = update
-		this.#remove = remove
-		this.#track = track
+		this.#read = options.read
+		this.#update = options.update
+		this.#remove = options.remove
+		this.#track = options.track
 		this.#initial = initial
 	}
 

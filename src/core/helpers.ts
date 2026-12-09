@@ -1,4 +1,4 @@
-import type { AuditFault, ContractShape } from '@orkestrel/contract'
+import type { AuditFault, ContractShape, OptionFault } from '@orkestrel/contract'
 import type {
 	ColumnMap,
 	ColumnSchema,
@@ -38,6 +38,7 @@ import {
 	isString,
 	matchesMember,
 	objectShape,
+	optionFaultToError,
 	preview,
 	resolveField,
 	settle,
@@ -91,6 +92,29 @@ export function validatePage(input?: QueryInput): void {
 			value: isFiniteNumber(offset) ? offset : String(offset),
 		})
 	}
+}
+
+/**
+ * Derives the `VALIDATION` {@link DatabaseError} that a refused constructor option raises.
+ *
+ * @remarks
+ * Passed as the `refuse` hook of `resolveOptions` and `resolveOptionFields`, so a malformed option
+ * reads as a database refusal. The message is the one `optionFaultToError` writes, and the context
+ * names the fault's `reason` and `path`.
+ *
+ * @param fault - The structured option fault
+ * @returns The `VALIDATION` error to throw
+ *
+ * @example
+ * ```ts
+ * deriveOptionError({ reason: 'missing', path: ['limit'], key: 'limit' }).code // 'VALIDATION'
+ * ```
+ */
+export function deriveOptionError(fault: OptionFault): DatabaseError {
+	return new DatabaseError('VALIDATION', optionFaultToError(fault).message, {
+		reason: fault.reason,
+		path: fault.path,
+	})
 }
 
 /**

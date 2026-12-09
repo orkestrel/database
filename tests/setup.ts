@@ -936,15 +936,12 @@ export async function transactionView(): Promise<{
 	await driver.open(tableSchemas('users'))
 	const scope = new TransactionScope()
 	return {
-		view: new DatabaseTransaction<typeof COLUMNS>(
-			driver,
-			createContractSource(COLUMNS),
-			(name) => collectColumns(requireColumns(COLUMNS, name)),
-			{},
-			undefined,
-			undefined,
+		view: new DatabaseTransaction<typeof COLUMNS>(driver, {
+			contract: createContractSource(COLUMNS),
+			columns: (name) => collectColumns(requireColumns(COLUMNS, name)),
+			primary: {},
 			scope,
-		),
+		}),
 		scope,
 		driver,
 	}

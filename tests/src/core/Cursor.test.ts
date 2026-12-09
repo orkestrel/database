@@ -1,8 +1,8 @@
 import type { Row } from '@src/core'
 import { isString } from '@orkestrel/contract'
 import type { CursorUsers as Users, UserCursor } from '../../setup.js'
-import { createInMemoryDriver } from '@src/core'
-import { requireValue } from '@orkestrel/test'
+import { createInMemoryDriver, isDatabaseError } from '@src/core'
+import { captureError, requireValue } from '@orkestrel/test'
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { Cursor } from '../../../src/core/Cursor.js'
 import {
@@ -100,19 +100,18 @@ describe('Cursor — serialization and lifetime', () => {
 	it('invokes the runner synchronously once per promise operation, including after close', async () => {
 		const runs = new DatabaseCounter()
 		const reads = new DatabaseCounter()
-		const cursor = new Cursor<Row>(
-			[],
-			async () => {
+		const cursor = new Cursor<Row>([], {
+			read: async () => {
 				reads.next()
 				return undefined
 			},
-			async () => false,
-			async () => false,
-			(operation) => {
+			update: async () => false,
+			remove: async () => false,
+			track: (operation) => {
 				runs.next()
 				return operation()
 			},
-		)
+		})
 		cursor.close()
 		expect(runs.count).toBe(0)
 		const next = cursor.next()
@@ -132,9 +131,8 @@ describe('Cursor — serialization and lifetime', () => {
 			u3: { id: 'u3' },
 		}
 		const reads: string[] = []
-		const cursor = new Cursor<Row>(
-			['u1', 'u2', 'u3'],
-			async (key) => {
+		const cursor = new Cursor<Row>(['u1', 'u2', 'u3'], {
+			read: async (key) => {
 				reads.push(String(key))
 				if (key === 'u2') {
 					entered.resolve()
@@ -142,10 +140,10 @@ describe('Cursor — serialization and lifetime', () => {
 				}
 				return rows[String(key)]
 			},
-			async () => true,
-			async () => true,
-			(operation) => operation(),
-		)
+			update: async () => true,
+			remove: async () => true,
+			track: (operation) => operation(),
+		})
 		await cursor.next()
 		const first = cursor.next()
 		const second = cursor.next()
@@ -166,9 +164,8 @@ describe('Cursor — serialization and lifetime', () => {
 			u2: { id: 'u2', name: 'Bo' },
 		}
 		const order: string[] = []
-		const cursor = new Cursor<Row>(
-			['u1', 'u2'],
-			async (key) => {
+		const cursor = new Cursor<Row>(['u1', 'u2'], {
+			read: async (key) => {
 				order.push(`read:${key}`)
 				if (key === 'u2' && order.filter((entry) => entry === 'read:u2').length === 1) {
 					entered.resolve()
@@ -176,16 +173,16 @@ describe('Cursor — serialization and lifetime', () => {
 				}
 				return rows[String(key)]
 			},
-			async (key) => {
+			update: async (key) => {
 				order.push(`update:${key}`)
 				return true
 			},
-			async (key) => {
+			remove: async (key) => {
 				order.push(`remove:${key}`)
 				return true
 			},
-			(operation) => operation(),
-		)
+			track: (operation) => operation(),
+		})
 		await cursor.next()
 		const next = cursor.next()
 		const update = cursor.update({ name: 'Updated' })
@@ -206,19 +203,18 @@ describe('Cursor — serialization and lifetime', () => {
 			u1: { id: 'u1' },
 			u2: { id: 'u2' },
 		}
-		const cursor = new Cursor<Row>(
-			['u1', 'u2'],
-			async (key) => rows[String(key)],
-			async () => {
+		const cursor = new Cursor<Row>(['u1', 'u2'], {
+			read: async (key) => rows[String(key)],
+			update: async () => {
 				if (fails.active) {
 					fails.disable()
 					throw reason
 				}
 				return true
 			},
-			async () => true,
-			(operation) => operation(),
-		)
+			remove: async () => true,
+			track: (operation) => operation(),
+		})
 		await cursor.next()
 		const rejected = cursor.update({})
 		const later = cursor.next()
@@ -230,17 +226,16 @@ describe('Cursor — serialization and lifetime', () => {
 	it('never publishes a value when close occurs during a dispatched read', async () => {
 		const entered = Promise.withResolvers<void>()
 		const release = Promise.withResolvers<void>()
-		const cursor = new Cursor<Row>(
-			['u1'],
-			async () => {
+		const cursor = new Cursor<Row>(['u1'], {
+			read: async () => {
 				entered.resolve()
 				await release.promise
 				return { id: 'u1' }
 			},
-			async () => true,
-			async () => true,
-			(operation) => operation(),
-		)
+			update: async () => true,
+			remove: async () => true,
+			track: (operation) => operation(),
+		})
 		const next = cursor.next()
 		await entered.promise
 		cursor.close()
@@ -256,24 +251,23 @@ describe('Cursor — serialization and lifetime', () => {
 		const reads = new DatabaseCounter()
 		const updates = new DatabaseCounter()
 		const removes = new DatabaseCounter()
-		const cursor = new Cursor<Row>(
-			['u1'],
-			async () => {
+		const cursor = new Cursor<Row>(['u1'], {
+			read: async () => {
 				reads.next()
 				return { id: 'u1' }
 			},
-			async () => {
+			update: async () => {
 				updates.next()
 				entered.resolve()
 				await release.promise
 				return true
 			},
-			async () => {
+			remove: async () => {
 				removes.next()
 				return true
 			},
-			(operation) => operation(),
-		)
+			track: (operation) => operation(),
+		})
 		await cursor.next()
 		const update = cursor.update({})
 		const remove = cursor.remove()
@@ -285,6 +279,57 @@ describe('Cursor — serialization and lifetime', () => {
 		expect(reads.count).toBe(1)
 		expect(removes.count).toBe(0)
 		expect(cursor.value).toBeUndefined()
+	})
+})
+
+describe('Cursor — options', () => {
+	it('tracks its first advance by default and leaves an initial advance to the opener', async () => {
+		const tracked = new DatabaseCounter()
+		const standard = new Cursor<Row>(['u1'], {
+			read: async () => ({ id: 'u1' }),
+			update: async () => true,
+			remove: async () => true,
+			track: (operation) => {
+				tracked.next()
+				return operation()
+			},
+		})
+		await standard.next()
+		expect(tracked.count).toBe(1)
+		const initial = new Cursor<Row>(['u1'], {
+			read: async () => ({ id: 'u1' }),
+			update: async () => true,
+			remove: async () => true,
+			track: (operation) => {
+				tracked.next()
+				return operation()
+			},
+			initial: true,
+		})
+		await initial.next()
+		expect(tracked.count).toBe(1)
+		await initial.next()
+		expect(tracked.count).toBe(2)
+	})
+
+	it('refuses an initial option that is no boolean as a VALIDATION error', () => {
+		const error = captureError(() =>
+			Reflect.construct(Cursor, [
+				['u1'],
+				{
+					read: async () => ({ id: 'u1' }),
+					update: async () => true,
+					remove: async () => true,
+					track: (operation: () => Promise<unknown>) => operation(),
+					initial: 'yes',
+				},
+			]),
+		)
+		expect(isDatabaseError(error) ? error.code : 'not-database').toBe('VALIDATION')
+		expect(isDatabaseError(error) ? error.context : undefined).toMatchObject({
+			reason: 'invalid',
+			path: ['initial'],
+		})
 	})
 })
 

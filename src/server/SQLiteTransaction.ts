@@ -1,3 +1,4 @@
+import type { SQLiteTransactionInterface, SQLiteTransactionOptions } from './types.js'
 import type { TableSchema } from '@src/core'
 
 /**
@@ -5,17 +6,17 @@ import type { TableSchema } from '@src/core'
  *
  * @example
  * ```ts
- * const transaction = new SQLiteTransaction(new Map(), new Map())
+ * const transaction = new SQLiteTransaction({ schema: new Map(), identities: new Map() })
  * transaction.schema.size // 0
  * ```
  */
-export class SQLiteTransaction {
+export class SQLiteTransaction implements SQLiteTransactionInterface {
 	#schema: ReadonlyMap<string, TableSchema>
 	#identities: ReadonlyMap<string, object>
 
-	constructor(schema: ReadonlyMap<string, TableSchema>, identities: ReadonlyMap<string, object>) {
-		this.#schema = new Map(schema)
-		this.#identities = new Map(identities)
+	constructor(options: SQLiteTransactionOptions) {
+		this.#schema = new Map(options.schema)
+		this.#identities = new Map(options.identities)
 	}
 
 	get schema(): ReadonlyMap<string, TableSchema> {

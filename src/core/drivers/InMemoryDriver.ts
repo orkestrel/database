@@ -1,5 +1,4 @@
 import type {
-	DriverInterface,
 	DriverMetadata,
 	Key,
 	MigrationInput,
@@ -7,6 +6,7 @@ import type {
 	OperationOptions,
 	Row,
 	TableSchema,
+	VersionedDriverInterface,
 } from '../types.js'
 import { cloneDriverMetadata, cloneMigrationInput, normalizeDriverSchema } from '../cloners.js'
 import { isArray } from '@orkestrel/contract'
@@ -24,7 +24,7 @@ import {
 import { projectMigrationSchema } from '../compilers.js'
 
 /**
- * Implements the reference {@link DriverInterface} — nested maps, no I/O.
+ * Implements the reference {@link VersionedDriverInterface} — nested maps, no I/O.
  *
  * @remarks
  * The in-between made concrete: it runs identically in a browser or on a server,
@@ -44,13 +44,18 @@ import { projectMigrationSchema } from '../compilers.js'
  * than leaking Map insertion order. A persistent backend (IndexedDB, SQLite)
  * implements the same required methods over real storage.
  */
-export class InMemoryDriver implements DriverInterface {
+export class InMemoryDriver implements VersionedDriverInterface {
 	readonly #tables = new Map<string, Map<Key, Row>>()
 	// Each store's keys in key order, maintained copy-on-write on write, insert, delete, and clear.
 	readonly #orders = new WeakMap<Map<Key, Row>, readonly Key[]>()
 	#schema: readonly TableSchema[] = []
 	#metadata: DriverMetadata | undefined
 
+	/**
+	 * Readies one empty store for each table of the schema, keeping the stores it already holds.
+	 *
+	 * @param schema - The tables to ready
+	 */
 	async open(schema: readonly TableSchema[]): Promise<void> {
 		const owned = normalizeDriverSchema(schema)
 		const deployed = normalizeDriverSchema(this.#metadata?.schema ?? owned)
@@ -60,8 +65,18 @@ export class InMemoryDriver implements DriverInterface {
 		this.#schema = deployed
 	}
 
+	/**
+	 * Releases the backend; the in-memory driver holds no resource, so it does nothing.
+	 */
 	async close(): Promise<void> {}
 
+	/**
+	 * Reads one deep-copied row by key, or one per key for a list — `undefined` for each miss.
+	 *
+	 * @param table - The table to read
+	 * @param keys - One key, or a list of keys
+	 * @returns The row, or one row per listed key
+	 */
 	read(table: string, key: Key): Promise<Row | undefined>
 	read(table: string, keys: readonly Key[]): Promise<ReadonlyArray<Row | undefined>>
 	async read(
@@ -73,6 +88,15 @@ export class InMemoryDriver implements DriverInterface {
 		return keys.map((key) => this.#clone(store.get(key)))
 	}
 
+	/**
+	 * Writes one row at a key, or each listed row at the key of the same position, applying every
+	 * row or none.
+	 *
+	 * @param table - The table to write
+	 * @param keys - One key, or the keys of the rows
+	 * @param rows - One row, or the rows in key order
+	 * @param options - Optional abort signal, checked ahead of the write
+	 */
 	write(
 		table: string,
 		keys: readonly Key[],
@@ -91,6 +115,15 @@ export class InMemoryDriver implements DriverInterface {
 		this.#apply(table, this.#own(table, entries))
 	}
 
+	/**
+	 * Inserts one row at a key, or each listed row at the key of the same position, rejecting
+	 * `CONFLICT` with no row applied when a key already exists.
+	 *
+	 * @param table - The table to write
+	 * @param keys - One key, or the keys of the rows
+	 * @param rows - One row, or the rows in key order
+	 * @param options - Optional abort signal, checked ahead of the insert
+	 */
 	insert(
 		table: string,
 		keys: readonly Key[],
@@ -119,6 +152,14 @@ export class InMemoryDriver implements DriverInterface {
 		this.#apply(table, this.#own(table, entries))
 	}
 
+	/**
+	 * Deletes one row by key, or each listed row, reporting whether each row existed.
+	 *
+	 * @param table - The table to delete from
+	 * @param keys - One key, or a list of keys
+	 * @param options - Optional abort signal, checked ahead of the delete
+	 * @returns Whether the row existed, or one answer per listed key
+	 */
 	delete(table: string, key: Key, options?: OperationOptions): Promise<boolean>
 	delete(
 		table: string,
@@ -149,10 +190,22 @@ export class InMemoryDriver implements DriverInterface {
 		return computeRemoved(keys, present)
 	}
 
+	/**
+	 * Lists a table's keys in ascending key order.
+	 *
+	 * @param table - The table to list
+	 * @returns The table's keys
+	 */
 	async keys(table: string): Promise<readonly Key[]> {
 		return [...this.#ordered(table)]
 	}
 
+	/**
+	 * Iterates a table's rows in ascending key order, each a deep copy.
+	 *
+	 * @param table - The table to scan
+	 * @returns The table's rows
+	 */
 	async *scan(table: string): AsyncIterable<Row> {
 		const store = this.#store(table)
 		for (const key of this.#ordered(table)) {
@@ -161,6 +214,11 @@ export class InMemoryDriver implements DriverInterface {
 		}
 	}
 
+	/**
+	 * Empties a table.
+	 *
+	 * @param table - The table to empty
+	 */
 	async clear(table: string): Promise<void> {
 		const store = this.#store(table)
 		store.clear()

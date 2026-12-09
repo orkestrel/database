@@ -1,5 +1,6 @@
-import type { Order, Row } from './types.js'
-import { compareOrderKeys, extractOrderKeys, validatePage } from './helpers.js'
+import type { Order, OrderedPageInterface, OrderedPageOptions, Row } from './types.js'
+import { isNumber, requiredOption, resolveOptions } from '@orkestrel/contract'
+import { compareOrderKeys, deriveOptionError, extractOrderKeys, validatePage } from './helpers.js'
 
 /**
  * Keeps one ordered page as rows arrive, holding at most `offset + limit` rows.
@@ -16,13 +17,17 @@ import { compareOrderKeys, extractOrderKeys, validatePage } from './helpers.js'
  *
  * @example
  * ```ts
- * const page = new OrderedPage([{ column: 'age', direction: 'descending' }], 1, 1)
+ * const page = new OrderedPage({
+ * 	order: [{ column: 'age', direction: 'descending' }],
+ * 	offset: 1,
+ * 	limit: 1,
+ * })
  * for (const age of [36, 17, 41]) page.add({ age })
  * page.rows // [{ age: 36 }]
  * page.count // 2
  * ```
  */
-export class OrderedPage {
+export class OrderedPage implements OrderedPageInterface {
 	readonly #order: readonly Order[]
 	readonly #offset: number
 	readonly #capacity: number
@@ -31,12 +36,17 @@ export class OrderedPage {
 	readonly #heap: Array<readonly [number, Row, readonly unknown[]]> = []
 	#arrivals = 0
 
-	constructor(order: readonly Order[], offset: number, limit: number) {
-		validatePage({ offset, limit })
-		this.#order = order
+	constructor(options: OrderedPageOptions) {
+		// `order` passes through from the typed options; the paging fields resolve and cross-check.
+		const { offset, limit } = resolveOptions(
+			{ offset: options.offset, limit: options.limit },
+			{ offset: requiredOption(isNumber), limit: requiredOption(isNumber) },
+			{ refuse: deriveOptionError, check: (paging) => validatePage(paging) },
+		)
+		this.#order = options.order
 		this.#offset = offset
 		this.#capacity = limit === 0 ? 0 : offset + limit
-		this.#descending = order.at(-1)?.direction === 'descending'
+		this.#descending = options.order.at(-1)?.direction === 'descending'
 	}
 
 	get count(): number {

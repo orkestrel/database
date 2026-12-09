@@ -7,6 +7,7 @@ import type {
 	Order,
 	QueryInput,
 	QueryInterface,
+	QueryOptions,
 	ReadInput,
 	Row,
 	TableInterface,
@@ -24,7 +25,7 @@ import { StreamPage } from './StreamPage.js'
  * a count or an aggregate with a predicate walks the table's stream and holds no row, and
  * an ordered page with a predicate reads through `select`, which streams a native order up to
  * the page and holds at most `offset + limit` rows under a residual one. `admit` and
- * `admitAggregate` are the table's door: a page the builder sets and an aggregate the query
+ * `aggregate` are the table's door: a page the builder sets and an aggregate the query
  * computes itself after a filter pass it, with its conditions, in one door call.
  */
 export class Query<T = Row> implements QueryInterface<T> {
@@ -41,19 +42,11 @@ export class Query<T = Row> implements QueryInterface<T> {
 	#limit: number | undefined
 	#offset: number | undefined
 
-	constructor(
-		table: TableInterface<T>,
-		admit: (input: unknown) => QueryInput,
-		admitAggregate: (
-			input: unknown,
-			aggregate: unknown,
-		) => ReadInput & { readonly aggregate: Aggregate },
-		select: (input: QueryInput, accept: (row: T) => boolean) => Promise<readonly T[]>,
-	) {
+	constructor(table: TableInterface<T>, options: QueryOptions<T>) {
 		this.#table = table
-		this.#admit = admit
-		this.#admitAggregate = admitAggregate
-		this.#select = select
+		this.#admit = options.admit
+		this.#admitAggregate = options.aggregate
+		this.#select = options.select
 	}
 
 	condition(input: Condition): QueryInterface<T> {
@@ -170,7 +163,7 @@ export class Query<T = Row> implements QueryInterface<T> {
 			})
 		}
 		const read = this.#admitAggregate({ conditions: this.#conditions }, { operation, column })
-		const fold = new StreamAggregate(read.aggregate.operation, read.aggregate.column)
+		const fold = new StreamAggregate(read.aggregate)
 		for await (const row of this.#table.scan({ conditions: read.conditions ?? [] })) {
 			if (this.#accepts(row)) fold.add(row)
 		}

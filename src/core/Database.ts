@@ -5,8 +5,9 @@ import type {
 	DatabaseEventMap,
 	DatabaseInterface,
 	DatabaseOptions,
+	DatabaseContextInterface,
 	DatabaseStatus,
-	DatabaseStorageInterface,
+	DatabaseTransactionInterface,
 	IndexMap,
 	KeyFunction,
 	Migration,
@@ -18,11 +19,19 @@ import type {
 	TableMap,
 	DatabaseTableOptions,
 	TableSchema,
+	TransactionScopeInterface,
 } from './types.js'
-import type { TransactionScope } from './TransactionScope.js'
-import { compileSchema, createContract, objectShape } from '@orkestrel/contract'
+import {
+	compileSchema,
+	createContract,
+	defaultOption,
+	objectShape,
+	pickDefined,
+	resolveOptionFields,
+} from '@orkestrel/contract'
 import { DatabaseError } from './errors.js'
-import { collectColumns, requireColumns, resolvePrimary } from './helpers.js'
+import { collectColumns, deriveOptionError, requireColumns, resolvePrimary } from './helpers.js'
+import { isIndexMap, isPrimaryMap } from './validators.js'
 import { DatabaseContext } from './DatabaseContext.js'
 import { DatabaseTransaction } from './DatabaseTransaction.js'
 import { Table } from './Table.js'
@@ -41,21 +50,29 @@ import { Table } from './Table.js'
  * runs `transaction` scopes over the shared context.
  */
 export class Database<T extends TableMap = TableMap> implements DatabaseInterface<T> {
-	#context: DatabaseContext
+	#context: DatabaseContextInterface
 	readonly #tables: T
 	readonly #primary: PrimaryMap
 	readonly #indexes: IndexMap
-	readonly #generate: KeyFunction | undefined
+	readonly #generator: KeyFunction | undefined
 	// Each table's compiled contract, built on its first use and shared with every transaction.
 	readonly #contracts: { [K in keyof T]?: ContractInterface<RowOf<T[K]>> } = {}
 	// Each table's declared columns by name, which its read door checks a query against.
 	readonly #columns: ReadonlyMap<string, ReadonlyMap<string, ColumnSchema>>
 
 	constructor(options: DatabaseOptions<T>) {
+		const { primary, indexes } = resolveOptionFields(
+			{ primary: options.primary, indexes: options.indexes },
+			{
+				primary: defaultOption(isPrimaryMap, {}),
+				indexes: defaultOption(isIndexMap, {}),
+			},
+			{ refuse: deriveOptionError },
+		)
 		this.#tables = options.tables
-		this.#primary = options.primary ?? {}
-		this.#indexes = options.indexes ?? {}
-		this.#generate = options.generator
+		this.#primary = primary
+		this.#indexes = indexes
+		this.#generator = options.generator
 		this.#columns = new Map(
 			Object.keys(options.tables).map((name) => [
 				name,
@@ -116,19 +133,17 @@ export class Database<T extends TableMap = TableMap> implements DatabaseInterfac
 	}
 
 	transaction<R>(
-		scope: (transaction: DatabaseStorageInterface<T>) => Promise<R>,
+		scope: (transaction: DatabaseTransactionInterface<T>) => Promise<R>,
 		options?: OperationOptions,
 	): Promise<R> {
 		return this.#context.transaction(async (storage, lifetime) => {
-			const transaction = new DatabaseTransaction<T>(
-				storage,
-				(name) => this.#contract(name),
-				(name) => this.#layout(name),
-				this.#primary,
-				this.#generate,
-				this.#context.error,
-				lifetime,
-			)
+			const transaction = new DatabaseTransaction<T>(storage, {
+				contract: (name) => this.#contract(name),
+				columns: (name) => this.#layout(name),
+				primary: this.#primary,
+				scope: lifetime,
+				...pickDefined({ generator: this.#generator, error: this.#context.error }),
+			})
 			return this.#settle(scope, transaction, lifetime)
 		}, options)
 	}
@@ -156,18 +171,20 @@ export class Database<T extends TableMap = TableMap> implements DatabaseInterfac
 		contract: ContractInterface<R>,
 		options: DatabaseTableOptions | undefined,
 	): TableInterface<R> {
-		return new Table(
-			() => this.#context.connect(),
-			this.#context.driver,
+		return new Table({
+			ready: () => this.#context.connect(),
+			driver: this.#context.driver,
 			name,
-			key,
+			primary: key,
 			contract,
-			this.#layout(name),
-			this.#generate,
-			options,
-			this.#context.error,
-			this.#context,
-		)
+			columns: this.#layout(name),
+			admission: this.#context,
+			...pickDefined({
+				generator: this.#generator,
+				on: options?.on,
+				error: options?.error ?? this.#context.error,
+			}),
+		})
 	}
 
 	#spawn<X extends TableMap>(tables: X, primary: PrimaryMap): DatabaseInterface<X> {
@@ -177,9 +194,11 @@ export class Database<T extends TableMap = TableMap> implements DatabaseInterfac
 				tables,
 				primary,
 				name: this.#context.name,
-				...(this.#context.error === undefined ? {} : { error: this.#context.error }),
-				...(this.#generate === undefined ? {} : { generator: this.#generate }),
-				...(this.#context.version === undefined ? {} : { version: this.#context.version }),
+				...pickDefined({
+					error: this.#context.error,
+					generator: this.#generator,
+					version: this.#context.version,
+				}),
 			},
 			this.#context,
 		)
@@ -195,9 +214,9 @@ export class Database<T extends TableMap = TableMap> implements DatabaseInterfac
 	}
 
 	async #settle<R>(
-		scope: (transaction: DatabaseStorageInterface<T>) => Promise<R>,
-		transaction: DatabaseStorageInterface<T>,
-		lifetime: TransactionScope,
+		scope: (transaction: DatabaseTransactionInterface<T>) => Promise<R>,
+		transaction: DatabaseTransactionInterface<T>,
+		lifetime: TransactionScopeInterface,
 	): Promise<Result<R, unknown>> {
 		const outcome: Result<R, unknown> = await Promise.resolve()
 			.then(() => scope(transaction))
@@ -217,7 +236,7 @@ export class Database<T extends TableMap = TableMap> implements DatabaseInterfac
 
 	static #attach<X extends TableMap>(
 		options: DatabaseOptions<X>,
-		context: DatabaseContext,
+		context: DatabaseContextInterface,
 	): Database<X> {
 		const database = new Database(options)
 		database.#context = context

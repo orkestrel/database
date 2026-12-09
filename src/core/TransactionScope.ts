@@ -1,4 +1,4 @@
-import type { AdmissionInterface } from './types.js'
+import type { TransactionScopeInterface } from './types.js'
 import type { Result } from '@orkestrel/contract'
 import { attempt } from '@orkestrel/contract'
 import { DatabaseError } from './errors.js'
@@ -12,8 +12,17 @@ import { ScopedIterator } from './ScopedIterator.js'
  * work while {@link drain} contains every operation already accepted, including
  * work the callback started without awaiting. {@link stream} applies the same
  * boundary to each iterator continuation without retaining an idle iterator.
+ *
+ * @example
+ * ```ts
+ * const scope = new TransactionScope()
+ * await scope.track(async () => 42) // 42
+ * scope.stop()
+ * scope.accepting // false
+ * await scope.drain()
+ * ```
  */
-export class TransactionScope implements AdmissionInterface {
+export class TransactionScope implements TransactionScopeInterface {
 	readonly #operations = new Set<Promise<unknown>>()
 	#accepting = true
 	#failure: Result<never> | undefined
@@ -50,7 +59,7 @@ export class TransactionScope implements AdmissionInterface {
 	}
 
 	stream<T>(source: AsyncIterable<T>): AsyncIterable<T> {
-		return new ScopedIterator(source, this, () => Promise.resolve())
+		return new ScopedIterator(source, { admission: this, ready: () => Promise.resolve() })
 	}
 
 	stop(): void {

@@ -1,4 +1,5 @@
 import type { SQLiteDatabaseInterface, SQLiteStatementInterface } from '@orkestrel/sqlite'
+import type { SQLiteConnectionInterface } from './types.js'
 import { STATEMENT_LIMIT } from './constants.js'
 
 /**
@@ -21,7 +22,7 @@ import { STATEMENT_LIMIT } from './constants.js'
  * connection.prepare('SELECT 1 AS one') === connection.prepare('SELECT 1 AS one') // true
  * ```
  */
-export class SQLiteConnection {
+export class SQLiteConnection implements SQLiteConnectionInterface {
 	readonly #database: SQLiteDatabaseInterface
 	readonly #statements = new Map<string, SQLiteStatementInterface>()
 
