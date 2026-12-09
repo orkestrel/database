@@ -46,7 +46,7 @@ import { projectMigrationSchema } from '../compilers.js'
  */
 export class InMemoryDriver implements DriverInterface {
 	readonly #tables = new Map<string, Map<Key, Row>>()
-	// Each store's keys in key order, kept until a write, delete, or clear changes its key set.
+	// Each store's keys in key order, maintained copy-on-write on write, insert, delete, and clear.
 	readonly #orders = new WeakMap<Map<Key, Row>, readonly Key[]>()
 	#schema: readonly TableSchema[] = []
 	#metadata: DriverMetadata | undefined
@@ -133,7 +133,17 @@ export class InMemoryDriver implements DriverInterface {
 		checkAbort(options?.signal)
 		const store = this.#store(table)
 		const present = isArray(keys) ? keys.map((key) => store.has(key)) : [store.has(keys)]
-		if (present.includes(true)) this.#orders.delete(store)
+		if (present.includes(true)) {
+			const kept = this.#orders.get(store)
+			if (kept !== undefined) {
+				const removed = new Set<Key>(
+					isArray(keys)
+						? keys.map((key) => (Object.is(key, -0) ? 0 : key))
+						: [Object.is(keys, -0) ? 0 : keys],
+				)
+				this.#orders.set(store, Object.freeze(kept.filter((key) => !removed.has(key))))
+			}
+		}
 		if (!isArray(keys)) return store.delete(keys)
 		for (const key of keys) store.delete(key)
 		return computeRemoved(keys, present)
@@ -230,8 +240,42 @@ export class InMemoryDriver implements DriverInterface {
 
 	#apply(table: string, entries: ReadonlyArray<readonly [Key, Row]>): void {
 		const store = this.#store(table)
-		if (entries.some(([key]) => !store.has(key))) this.#orders.delete(store)
-		for (const [key, row] of entries) store.set(key, row)
+		const kept = this.#orders.get(store)
+		if (kept === undefined) {
+			for (const [key, row] of entries) store.set(key, row)
+			return
+		}
+		const added: Key[] = []
+		const seen = new Set<Key>()
+		for (const [rawKey, row] of entries) {
+			const key = Object.is(rawKey, -0) ? 0 : rawKey
+			if (!store.has(key) && !seen.has(key)) {
+				seen.add(key)
+				added.push(key)
+			}
+			store.set(key, row)
+		}
+		if (added.length > 0) this.#orders.set(store, this.#insertKeys(kept, added))
+	}
+
+	#insertKeys(kept: readonly Key[], added: Key[]): readonly Key[] {
+		if (added.length === 1) {
+			const [single] = added
+			if (single === undefined) return kept
+			const next = kept.slice()
+			next.splice(this.#lowerBound(kept, single), 0, single)
+			return Object.freeze(next)
+		}
+		return Object.freeze([...kept, ...added.sort(compareValues)].sort(compareValues))
+	}
+
+	#lowerBound(keys: readonly Key[], target: Key, low = 0, high = keys.length): number {
+		if (low >= high) return low
+		const mid = (low + high) >>> 1
+		const value = keys[mid]
+		return value !== undefined && compareValues(value, target) < 0
+			? this.#lowerBound(keys, target, mid + 1, high)
+			: this.#lowerBound(keys, target, low, mid)
 	}
 
 	// A table's keys in key order — the contract `scan` and `keys` yield in.

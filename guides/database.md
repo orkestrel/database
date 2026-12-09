@@ -1219,14 +1219,19 @@ const db = createDatabase({
 void db
 ```
 
-`InMemoryDriver` implements the native `stream` hook and neither `records` nor
-`aggregate`, so the core engine's `matchesQuery` answers every query on either
-path. It is I/O-free, making it the storage behind tests, ephemeral caches, and any code
-that wants the database API without a persistent backend. Its row boundary
-continues to use native `structuredClone`, retaining supported non-JSON values
-such as `Blob` and `Uint8Array`; only `DriverMetadata` crosses the stricter exact-JSON
-`cloneDriverMetadata` boundary. `JSONDriver` adds file persistence on top of the same
-in-memory engine — both return identical query results, so the choice is purely
+`InMemoryDriver` implements no `plan`, `records`, `stream`, or `aggregate` hook,
+so the core engine answers every query over `scan` — keeping `InMemoryDriver`
+scan-only by design (reach for `SQLiteDriver` with `path: ':memory:'` when an
+in-memory workload needs native secondary indexes). It is I/O-free, making it the
+storage behind tests, ephemeral caches, and any code that wants the database API
+without a persistent backend. Its row boundary continues to use native
+`structuredClone`, retaining supported non-JSON values such as `Blob` and
+`Uint8Array`; only `DriverMetadata` crosses the stricter exact-JSON
+`cloneDriverMetadata` boundary. `JSONDriver` adds file persistence on top of the
+same in-memory engine — persisting the single-file JSON envelope
+`{ metadata?: DriverMetadata, tables: { [name]: rows } }` (omitting `metadata`
+until the store is stamped and recovering each row's key on load through
+`extractKey`); both return identical query results, so the choice is purely
 about where the bytes live, never about behavior.
 
 ### Keyed CRUD

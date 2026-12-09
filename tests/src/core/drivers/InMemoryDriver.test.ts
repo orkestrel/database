@@ -1,5 +1,6 @@
-import type { Migration, TableSchema } from '@src/core'
+import type { Key, Migration, Row, TableSchema } from '@src/core'
 import {
+	compareValues,
 	conformDriver,
 	createInMemoryDriver,
 	isDatabaseError,
@@ -7,7 +8,7 @@ import {
 	planMigration,
 	StorageJournal,
 } from '@src/core'
-import { isRecord } from '@orkestrel/contract'
+import { isRecord, seededRandom } from '@orkestrel/contract'
 import { collect, requireValue } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
 import {
@@ -592,6 +593,86 @@ describe('InMemoryDriver — key order across key-set changes', () => {
 		const first = await driver.keys('t')
 		expect(await driver.keys('t')).not.toBe(first)
 		expect(Object.isFrozen(first)).toBe(false)
+	})
+
+	it('maintains sorted key order incrementally across seeded writes, duplicate batches, -0 keys, deletes, clear, and journal rollbacks', async () => {
+		const driver = createInMemoryDriver()
+		await driver.open(tableSchemas('t'))
+		const random = seededRandom(20261209)
+		const oracle = new Map<Key, Row>()
+		// Prime #orders early, then keep mutating through writes, deletes, clears, and rollbacks.
+		await driver.keys('t')
+		for (let step = 0; step < 20; step++) {
+			const rawA: Key = step === 0 ? -0 : `k${Math.floor(random() * 25)}`
+			const rawC: Key = `m${Math.floor(random() * 25)}`
+			await driver.write(
+				't',
+				[rawA, rawA, rawC],
+				[
+					{ id: rawA, step },
+					{ id: rawA, step: step + 1 },
+					{ id: rawC, step },
+				],
+			)
+			for (const [k, s] of [
+				[rawA, step],
+				[rawA, step + 1],
+				[rawC, step],
+			] as const) {
+				const canon = Object.is(k, -0) ? 0 : k
+				oracle.set(canon, { id: canon, step: s })
+			}
+			const afterBatch = [...oracle.keys()].sort(compareValues)
+			expect(await driver.keys('t')).toEqual(afterBatch)
+			expect(
+				(await collect(driver.scan('t'))).map((row) => (Object.is(row.id, -0) ? 0 : row.id)),
+			).toEqual(afterBatch)
+
+			const single = Math.floor(random() * 40) - 10
+			const canonSingle = Object.is(single, -0) ? 0 : single
+			await driver.write('t', single, { id: single, step })
+			oracle.set(canonSingle, { id: canonSingle, step })
+			const afterSingle = [...oracle.keys()].sort(compareValues)
+			expect(await driver.keys('t')).toEqual(afterSingle)
+			expect(
+				(await collect(driver.scan('t'))).map((row) => (Object.is(row.id, -0) ? 0 : row.id)),
+			).toEqual(afterSingle)
+
+			const existing = [...oracle.keys()]
+			const d1 = existing[Math.floor(random() * Math.max(1, existing.length))] ?? 'missing'
+			const d2 = existing[0] ?? 'missing-single'
+			await driver.delete('t', [d1, d1, 'absent'])
+			oracle.delete(d1)
+			await driver.delete('t', d2)
+			oracle.delete(d2)
+			const journal = new StorageJournal(driver)
+			await journal.write('t', 'j-temp', { id: 'j-temp', step })
+			await journal.delete('t', [...oracle.keys()][0] ?? 'missing-journal')
+			await journal.restore()
+			const afterDeleteAndRollback = [...oracle.keys()].sort(compareValues)
+			expect(await driver.keys('t')).toEqual(afterDeleteAndRollback)
+			expect(
+				(await collect(driver.scan('t'))).map((row) => (Object.is(row.id, -0) ? 0 : row.id)),
+			).toEqual(afterDeleteAndRollback)
+		}
+		await driver.clear('t')
+		expect(await driver.keys('t')).toEqual([])
+		await driver.write('t', 'after-clear', { id: 'after-clear' })
+		expect(await driver.keys('t')).toEqual(['after-clear'])
+	})
+
+	it('keeps an active scan() snapshot isolated when writes and deletes mutate the table mid-iteration', async () => {
+		const driver = createInMemoryDriver()
+		await driver.open(tableSchemas('t'))
+		await driver.write('t', ['b', 'd', 'f'], [{ id: 'b' }, { id: 'd' }, { id: 'f' }])
+		const iterator = driver.scan('t')[Symbol.asyncIterator]()
+		expect(await iterator.next()).toEqual({ value: { id: 'b' }, done: false })
+		await driver.write('t', 'a', { id: 'a' })
+		await driver.write('t', 'c', { id: 'c' })
+		await driver.delete('t', 'd')
+		expect(await iterator.next()).toEqual({ value: { id: 'f' }, done: false })
+		expect(await iterator.next()).toEqual({ value: undefined, done: true })
+		expect(await driver.keys('t')).toEqual(['a', 'b', 'c', 'f'])
 	})
 })
 
