@@ -61,6 +61,8 @@ export class Database<T extends TableMap = TableMap> implements DatabaseInterfac
 	readonly #columns: ReadonlyMap<string, ReadonlyMap<string, ColumnSchema>>
 
 	constructor(options: DatabaseOptions<T>) {
+		// The context resolves the caller's whole bag first, so an unknown key is refused here too.
+		this.#context = new DatabaseContext(options)
 		const { primary, indexes } = resolveOptionFields(
 			{ primary: options.primary, indexes: options.indexes },
 			{
@@ -79,7 +81,6 @@ export class Database<T extends TableMap = TableMap> implements DatabaseInterfac
 				collectColumns(requireColumns(options.tables, name)),
 			]),
 		)
-		this.#context = new DatabaseContext(options)
 		this.#context.register(this.#schema())
 	}
 

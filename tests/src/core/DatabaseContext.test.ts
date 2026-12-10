@@ -72,6 +72,21 @@ describe('constructor', () => {
 	})
 })
 
+describe('unknown option keys', () => {
+	it('refuses a key the options do not declare as a VALIDATION error', () => {
+		const error = captureError(() =>
+			Reflect.construct(DatabaseContext, [
+				{ driver: createInMemoryDriver(), tables: {}, extra: 1 },
+			]),
+		)
+		expect(isDatabaseError(error) ? error.code : 'not-database').toBe('VALIDATION')
+		expect(isDatabaseError(error) ? error.context : undefined).toMatchObject({
+			reason: 'unknown',
+			path: ['extra'],
+		})
+	})
+})
+
 describe('lifecycle', () => {
 	it('reports idle, then open, then closed, and emits each transition once', async () => {
 		const opened = createRecorder<readonly []>()

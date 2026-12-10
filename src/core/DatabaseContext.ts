@@ -17,9 +17,14 @@ import type {
 import {
 	attempt,
 	defaultOption,
+	isFunction,
+	isNumber,
+	isObject,
 	isRecord,
 	isString,
+	optionalOption,
 	pickDefined,
+	requiredOption,
 	resolveOptionFields,
 } from '@orkestrel/contract'
 import { Emitter } from '@orkestrel/emitter'
@@ -27,6 +32,7 @@ import { DatabaseError } from './errors.js'
 import { normalizeDriverSchema } from './cloners.js'
 import { planMigration } from './compilers.js'
 import { checkAbort, deriveOptionError, equalsValue } from './helpers.js'
+import { isIndexMap, isPrimaryMap } from './validators.js'
 import { StorageJournal } from './StorageJournal.js'
 import { TransactionScope } from './TransactionScope.js'
 
@@ -60,9 +66,20 @@ export class DatabaseContext implements DatabaseContextInterface {
 	#failure: { readonly error: unknown } | undefined
 
 	constructor(options: DatabaseOptions) {
+		// The caller's own bag resolves against every declared key, so an unknown key is refused.
 		const { name } = resolveOptionFields(
-			{ name: options.name },
-			{ name: defaultOption(isString, 'database') },
+			options,
+			{
+				on: optionalOption(isRecord),
+				error: optionalOption(isFunction),
+				driver: requiredOption(isObject),
+				tables: requiredOption(isRecord),
+				primary: optionalOption(isPrimaryMap),
+				indexes: optionalOption(isIndexMap),
+				name: defaultOption(isString, 'database'),
+				generator: optionalOption(isFunction),
+				version: optionalOption(isNumber),
+			},
 			{ refuse: deriveOptionError },
 		)
 		this.#driver = options.driver

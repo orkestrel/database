@@ -252,6 +252,49 @@ describe('indexes option', () => {
 	})
 })
 
+describe('unknown option keys', () => {
+	it('refuses a key the options do not declare as a VALIDATION error', () => {
+		const error = captureError(() =>
+			Reflect.construct(Database, [
+				{ driver: createInMemoryDriver(), tables: { posts: { id: stringShape() } }, extra: 1 },
+			]),
+		)
+		expect(isDatabaseError(error) ? error.code : 'not-database').toBe('VALIDATION')
+		expect(isDatabaseError(error) ? error.context : undefined).toMatchObject({
+			reason: 'unknown',
+			path: ['extra'],
+		})
+	})
+
+	it('refuses a key the options do not declare through createDatabase', () => {
+		const error = captureError(() =>
+			Reflect.apply(createDatabase, undefined, [
+				{ driver: createInMemoryDriver(), tables: {}, primay: {} },
+			]),
+		)
+		expect(isDatabaseError(error) ? error.code : 'not-database').toBe('VALIDATION')
+		expect(isDatabaseError(error) ? error.context : undefined).toMatchObject({
+			reason: 'unknown',
+			path: ['primay'],
+		})
+	})
+
+	it('accepts every declared key', () => {
+		const db = createDatabase({
+			driver: createInMemoryDriver(),
+			tables: { posts: { id: stringShape() } },
+			primary: { posts: 'id' },
+			indexes: { posts: [['id']] },
+			name: 'declared',
+			generator: () => 'k',
+			version: 1,
+			on: {},
+			error: () => undefined,
+		})
+		expect(db.name).toBe('declared')
+	})
+})
+
 describe('import / export', () => {
 	it('imports tables as a typed view over the same driver', async () => {
 		const { db, users } = userDatabase()
@@ -1582,7 +1625,8 @@ describe('function column', () => {
 })
 
 describe('function nested in a json column', () => {
-	it.each(['add', 'set'] as const)('refuses it at the write through %s', async (method) => {
+	const methods: ReadonlyArray<'add' | 'set'> = ['add', 'set']
+	it.each(methods)('refuses it at the write through %s', async (method) => {
 		const db: DatabaseInterface = createDatabase({
 			driver: createInMemoryDriver(),
 			tables: { jobs: { id: stringShape(), meta: jsonShape() } },
