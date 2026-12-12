@@ -459,7 +459,9 @@ export class SQLiteDriver implements SQLiteDriverInterface {
 	 * transaction remains active and may continue safely. A step referencing a
 	 * table not in this driver's declared schema (and that is not itself a
 	 * `table.add`) throws `DatabaseError` `MIGRATION` before any DDL for that
-	 * step runs.
+	 * step runs. A `table.add` step over an existing physical table validates that table
+	 * against the step's declaration as the `open` method does, and a mismatch throws `DatabaseError`
+	 * `DRIVER` and rolls back the plan.
 	 *
 	 * @param input - The migration plan and optional metadata stamp to apply atomically
 	 */
@@ -1208,6 +1210,11 @@ export class SQLiteDriver implements SQLiteDriverInterface {
 	// (native callback active) and self-wrapped (own `database.transaction`) paths.
 	#applyPlan(database: SQLiteDatabaseInterface, input: MigrationInput): void {
 		for (const step of input.plan.steps) {
+			// `CREATE TABLE IF NOT EXISTS` adopts an existing table, so it must match the step.
+			if (step.operation === 'table.add') {
+				for (const table of normalizeDriverSchema([step.table]))
+					this.#validateTable(database, table)
+			}
 			for (const sql of stepToSQL(step)) database.execute(sql)
 		}
 	}

@@ -3011,7 +3011,10 @@ corrupting metadata. `open()` creates only `_metadata` first, reads
 `DriverMetadata.schema`, and then creates or validates that deployed schema before
 `Database` reconciles it with the declaration. A root
 `migrate({ plan, metadata })` uses one native transaction for DDL, row changes, and
-metadata. The same call inside a callback transaction uses a SQLite savepoint:
+metadata. A `table.add` step over a table that already exists in the file validates that
+table against the step's declaration as the `open` method does, so a mismatch, such as a nullable column
+the step declares required, raises `DRIVER` with `context.aspect` and rolls back the whole
+plan. The same call inside a callback transaction uses a SQLite savepoint:
 the wrapper deliberately provides raw `execute`, not a savepoint manager, so the
 driver owns one guarded fixed internal SQL literal. If caller code catches its
 failure, the failed inner migration is rolled back to that savepoint while the

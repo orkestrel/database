@@ -494,11 +494,12 @@ describe('conditionToRange — reversed between bounds', () => {
 })
 
 describe('mapIndexedDBError / mapMigrationError', () => {
-	it('maps CONSTRAINT to CONFLICT, preserving the original error as cause', () => {
+	it('maps CONSTRAINT to CONFLICT with the duplicate mark, preserving the original error as cause', () => {
 		const source = new IndexedDBError('CONSTRAINT', 'duplicate key')
 		const mapped = mapIndexedDBError(source)
 		expect(mapped.code).toBe('CONFLICT')
 		expect(mapped.context?.cause).toBe(source)
+		expect(mapped.context?.duplicate).toBe(true)
 	})
 
 	it('maps CLOSED / NOT_OPEN / INVALID to CLOSED', () => {

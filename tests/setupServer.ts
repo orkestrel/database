@@ -2098,6 +2098,17 @@ export const EXPLAIN_SCHEMA: TableSchema = {
 	indexes: [['organization_id'], ['text'], ['parent'], ['position']],
 }
 
+/** Holds the schema a `table.add` step declares over a physical table the stored schema omits. */
+export const ADOPTED_SCHEMA: TableSchema = {
+	name: 'logs',
+	primary: 'id',
+	columns: [
+		{ name: 'id', storage: 'text', optional: false, nullable: false },
+		{ name: 'value', storage: 'integer', optional: false, nullable: false },
+	],
+	indexes: [['value']],
+}
+
 /**
  * Creates an in-memory SQLite database holding 3000 rows of {@link EXPLAIN_SCHEMA}, optionally
  * populated with `sqlite_stat1` through `ANALYZE`.

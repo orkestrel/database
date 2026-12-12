@@ -28,7 +28,8 @@ import {
  * `conformDriver` helper (`CONFORMANCE`), and an unexpected infrastructure
  * fault surfaced by a driver seam — for example a filesystem failure while
  * persisting (`DRIVER`) — as opposed to expected domain conditions, which
- * keep their specific codes.
+ * keep their specific codes. `context.duplicate` is `true` only on a `CONFLICT`
+ * raised for a duplicate key, and absent on every other error.
  */
 export class DatabaseError extends Error {
 	readonly code: DatabaseErrorCode

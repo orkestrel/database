@@ -73,6 +73,7 @@ import {
 	EMPTY_TABLE_CASES,
 } from '../../../setup.js'
 import {
+	ADOPTED_SCHEMA,
 	SQLITE_SCHEMA as SCHEMA,
 	USERS_SQL,
 	POSTS_SQL,
@@ -1471,6 +1472,78 @@ describe('SQLiteDriver', () => {
 			expect(added).toEqual({ id: 'p1', title: 'First' })
 			expect(physical?.name).toBe('posts')
 			expect(stored).toBe(2)
+		})
+	})
+
+	describe('table.add over a physical table outside the stored schema (temp file)', () => {
+		it('refuses a table.add whose required column is nullable in the physical table', async () => {
+			const temp = tempDatabasePath()
+			const native = createSQLiteDatabase({ path: temp.path })
+			const opened = createSQLiteDriver({ path: temp.path })
+			try {
+				native.connect()
+				native.execute(
+					'CREATE TABLE "logs" ("id" TEXT NOT NULL, "value" INTEGER, PRIMARY KEY ("id"))',
+				)
+				native.execute(`INSERT INTO "logs" ("id", "value") VALUES ('l1', NULL)`)
+				native.close()
+				await opened.open(SCHEMA)
+				await opened.stamp?.({ version: 1, schema: SCHEMA })
+				const step: MigrationStep = { operation: 'table.add', table: ADOPTED_SCHEMA }
+				await expect(
+					opened.migrate?.({
+						plan: { from: 1, to: 2, steps: [step] },
+						metadata: { version: 2, schema: [...SCHEMA, ADOPTED_SCHEMA] },
+					}),
+				).rejects.toMatchObject({
+					code: 'DRIVER',
+					message: 'SQLite column does not match its declaration',
+					context: { table: 'logs', aspect: 'column', column: 'value' },
+				})
+				expect((await opened.metadata?.())?.version).toBe(1)
+			} finally {
+				native.close()
+				await opened.close()
+				temp.cleanup()
+			}
+		})
+
+		it('creates the table and its indexes for a table.add over a missing table', async () => {
+			const temp = tempDatabasePath()
+			const opened = createSQLiteDriver({ path: temp.path })
+			try {
+				await opened.open(SCHEMA)
+				const step: MigrationStep = { operation: 'table.add', table: ADOPTED_SCHEMA }
+				await opened.migrate?.({ plan: { from: 0, to: 1, steps: [step] } })
+				await opened.write('logs', 'l1', { id: 'l1', value: 5 })
+				expect(await opened.read('logs', 'l1')).toEqual({ id: 'l1', value: 5 })
+			} finally {
+				await opened.close()
+				temp.cleanup()
+			}
+		})
+
+		it('adopts a physical table that matches the table.add declaration and adds its missing index', async () => {
+			const temp = tempDatabasePath()
+			const native = createSQLiteDatabase({ path: temp.path })
+			const opened = createSQLiteDriver({ path: temp.path })
+			try {
+				native.connect()
+				native.execute(schemaToTable(ADOPTED_SCHEMA))
+				native.execute(`INSERT INTO "logs" ("id", "value") VALUES ('l1', 5)`)
+				native.close()
+				await opened.open(SCHEMA)
+				const step: MigrationStep = { operation: 'table.add', table: ADOPTED_SCHEMA }
+				await opened.migrate?.({ plan: { from: 0, to: 1, steps: [step] } })
+				expect(await opened.read('logs', 'l1')).toEqual({ id: 'l1', value: 5 })
+				native.connect()
+				const indexes = native.prepare('SELECT "name" FROM pragma_index_list(?)').all(['logs'])
+				expect(indexes.map((index) => index.name)).toContain('idx_4_logs_5_value')
+			} finally {
+				native.close()
+				await opened.close()
+				temp.cleanup()
+			}
 		})
 	})
 
@@ -2967,6 +3040,30 @@ describe('SQLiteDriver', () => {
 				}
 			},
 		)
+
+		it('searches a required column index from both ends for from / to, and keeps a null arm for an optional column', () => {
+			const database = createExplainDatabase()
+			try {
+				expect(
+					explainRead(database, {
+						conditions: [
+							buildCondition('position', 'from', [100]),
+							buildCondition('position', 'to', [200]),
+						],
+					}),
+				).toContain('SEARCH lines USING INDEX idx_5_lines_8_position (position>? AND position<?)')
+				expect(
+					explainRead(database, {
+						conditions: [
+							buildCondition('parent', 'from', ['p1']),
+							buildCondition('parent', 'to', ['p3']),
+						],
+					}),
+				).toContain('INDEX 2 | SEARCH lines USING INDEX idx_5_lines_6_parent (parent=?)')
+			} finally {
+				database.close()
+			}
+		})
 
 		it('returns the rows the core engine returns for the pinned read', () => {
 			const database = createExplainDatabase()
