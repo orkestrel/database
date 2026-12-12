@@ -619,6 +619,83 @@ describe('IndexedDBDriver', () => {
 		})
 	})
 
+	describe('claim exclusion across connections', () => {
+		it('resolves one add per contended id across two connections and refuses the other with a duplicate CONFLICT, where set resolves both', async () => {
+			const databaseName = mintDatabase('database-idb-claim')
+			const tables = { claims: { id: stringShape(), owner: stringShape() } }
+			const first = createDatabase({ driver: createIndexedDBDriver(databaseName), tables })
+			const second = createDatabase({ driver: createIndexedDBDriver(databaseName), tables })
+			const writers = [
+				{ owner: 'first', claims: first.table('claims') },
+				{ owner: 'second', claims: second.table('claims') },
+			]
+			// Enough contended ids that each connection wins some, so a missing exclusion reads as a double win.
+			const ids = Array.from({ length: 200 }, (_, index) => `claim-${index}`)
+			try {
+				await first.open()
+				await second.open()
+				const contended = await Promise.all(
+					ids.map((id, index) =>
+						Promise.all(
+							(index % 2 === 0 ? writers : writers.toReversed()).map(({ owner, claims }) =>
+								claims.add({ id, owner }).then(
+									() => owner,
+									(error: unknown) =>
+										isDatabaseError(error) &&
+										error.code === 'CONFLICT' &&
+										error.context?.duplicate === true
+											? 'duplicate'
+											: 'unexpected',
+								),
+							),
+						),
+					),
+				)
+				const winners = contended.map((outcomes) =>
+					outcomes.filter((outcome) => outcome !== 'duplicate'),
+				)
+				expect(winners.map((owners) => owners.length)).toEqual(ids.map(() => 1))
+				expect(new Set(winners.flat())).toEqual(new Set(['first', 'second']))
+				const stored = await first.table('claims').records()
+				expect(stored.map((row) => `${row.id}:${row.owner}`).toSorted()).toEqual(
+					ids.map((id, index) => `${id}:${winners[index]?.join()}`).toSorted(),
+				)
+
+				const disjoint = await Promise.all(
+					ids.flatMap((id) =>
+						writers.map(({ owner, claims }) =>
+							claims.add({ id: `${owner}-${id}`, owner }).then(
+								() => 'resolved',
+								() => 'refused',
+							),
+						),
+					),
+				)
+				expect(disjoint).toEqual(ids.flatMap(() => ['resolved', 'resolved']))
+
+				const overwritten = await Promise.all(
+					ids.map((id, index) =>
+						Promise.all(
+							(index % 2 === 0 ? writers : writers.toReversed()).map(({ owner, claims }) =>
+								claims.set({ id: `set-${id}`, owner }).then(
+									() => owner,
+									() => 'refused',
+								),
+							),
+						),
+					),
+				)
+				expect(
+					overwritten.map((outcomes) => outcomes.filter((outcome) => outcome !== 'refused').length),
+				).toEqual(ids.map(() => 2))
+			} finally {
+				await first.close()
+				await second.close()
+				await deleteDatabase(databaseName)
+			}
+		})
+	})
+
 	describe('native records / count / stream pushdown', () => {
 		it('rejects invalid direct paging and accepts a zero limit', async () => {
 			const records = driver.value.records

@@ -238,6 +238,34 @@ describe('JSONDriver', () => {
 		})
 	})
 
+	describe('one process per file', () => {
+		it('resolves an add of one key on each of two instances over one file, and the file keeps the later row alone', async () => {
+			const temp = tempDatabasePath()
+			const tables = { users: { id: stringShape(), name: stringShape() } }
+			const first = createDatabase({ driver: createJSONDriver(temp.path), tables })
+			const second = createDatabase({ driver: createJSONDriver(temp.path), tables })
+			try {
+				await first.open()
+				await second.open()
+				await first.table('users').add({ id: 'u1', name: 'Ada' })
+				await second.table('users').add({ id: 'u1', name: 'Grace' })
+				const document: unknown = JSON.parse(await readFile(temp.path, 'utf-8'))
+				expect(document).toEqual({ tables: { users: [{ id: 'u1', name: 'Grace' }] } })
+				expect(await first.table('users').get('u1')).toEqual({ id: 'u1', name: 'Ada' })
+				expect(
+					await captureFailure(() => first.table('users').add({ id: 'u1', name: 'Alan' })),
+				).toMatchObject({
+					code: 'CONFLICT',
+					context: { table: 'users', key: 'u1', duplicate: true },
+				})
+			} finally {
+				await first.close()
+				await second.close()
+				temp.cleanup()
+			}
+		})
+	})
+
 	describe('database integration', () => {
 		it('shares imported schema, raises on a nonconforming row, and preserves primary identity across reopen', async () => {
 			const database = createDatabase({
