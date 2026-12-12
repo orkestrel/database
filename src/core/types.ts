@@ -514,6 +514,9 @@ export interface StorageInterface {
 	/**
 	 * Inserts one row at a key, or each listed row at the key of the same position, rejecting
 	 * `CONFLICT` with no row applied when a key already exists.
+	 *
+	 * @remarks
+	 * That `CONFLICT` carries `context.duplicate` as `true`; no other `CONFLICT` carries the field.
 	 */
 	insert(
 		table: string,

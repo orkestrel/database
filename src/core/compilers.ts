@@ -631,7 +631,9 @@ export async function* scanPlans(
  * with deep copy-in/copy-out isolation (mutating the caller's row —
  * including a nested field — after `write`, or a row `read` returns, never
  * perturbs stored state) and upsert-overwrite; simultaneous same-key
- * `insert` calls produce exactly one commit and one `CONFLICT`; pre-aborted
+ * `insert` calls produce exactly one commit and one `CONFLICT` whose `context.duplicate` is
+ * `true`, and when `transaction` exists, a `CONFLICT` from an insert into its settled scope
+ * carries no `context.duplicate`; pre-aborted
  * `write`, `insert`, and `delete` calls leave storage unchanged; `delete`
  * returns `true` then `false`; `keys`/`scan` yield in ascending key order;
  * `clear` empties only its target table; a list read copies each prior row out and a list
@@ -758,7 +760,8 @@ export async function* scanDriver(
 		}
 	}
 
-	// c2. insert is atomic: concurrent duplicates produce one commit and one CONFLICT.
+	// c2. insert is atomic: concurrent duplicates produce one commit and one CONFLICT marked
+	// `duplicate`, and a CONFLICT from an insert into a settled scope carries no such mark.
 	{
 		try {
 			const driver = factory()
@@ -768,21 +771,48 @@ export async function* scanDriver(
 				driver.insert('users', 'u1', { id: 'u1', name: 'Grace', age: 40 }),
 			])
 			const fulfilled = outcomes.filter((outcome) => outcome.status === 'fulfilled').length
-			const conflicted = outcomes.filter(
-				(outcome) =>
-					outcome.status === 'rejected' &&
-					isDatabaseError(outcome.reason) &&
-					outcome.reason.code === 'CONFLICT',
-			).length
+			const conflicts = outcomes.flatMap((outcome) =>
+				outcome.status === 'rejected' &&
+				isDatabaseError(outcome.reason) &&
+				outcome.reason.code === 'CONFLICT'
+					? [outcome.reason]
+					: [],
+			)
+			const duplicated = conflicts.filter((error) => error.context?.duplicate === true).length
 			const keys = await driver.keys('users')
+			const scoped =
+				driver.transaction === undefined
+					? undefined
+					: await driver.transaction(async (storage) => storage)
+			const late =
+				scoped === undefined
+					? undefined
+					: await captureFailure(() =>
+							scoped.insert('users', 'u2', { id: 'u2', name: 'Alan', age: 41 }),
+						)
 			await driver.close()
-			if (fulfilled !== 1 || conflicted !== 1 || !equalsValue(keys, ['u1'])) {
+			const settled =
+				isDatabaseError(late) && late.code === 'CONFLICT' ? late.context?.duplicate : undefined
+			if (
+				fulfilled !== 1 ||
+				conflicts.length !== 1 ||
+				duplicated !== 1 ||
+				settled !== undefined ||
+				!equalsValue(keys, ['u1'])
+			) {
 				yield {
 					check: 'insert-atomic',
-					message: 'concurrent same-key inserts must produce one commit and one CONFLICT',
+					message:
+						'concurrent same-key inserts must produce one commit and one CONFLICT whose context.duplicate is true, and a CONFLICT from a settled scope must carry no context.duplicate',
 					context: {
-						expected: { fulfilled: 1, conflicted: 1, keys: ['u1'] },
-						actual: { fulfilled, conflicted, keys },
+						expected: {
+							fulfilled: 1,
+							conflicted: 1,
+							duplicated: 1,
+							settled: undefined,
+							keys: ['u1'],
+						},
+						actual: { fulfilled, conflicted: conflicts.length, duplicated, settled, keys },
 					},
 				}
 			}

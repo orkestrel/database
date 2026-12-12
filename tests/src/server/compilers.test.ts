@@ -171,17 +171,27 @@ describe('compileQuerySQL — operators', () => {
 		)
 	})
 
-	it('compiles below / to to `(< / <= ? OR IS NULL)` — a missing column ranks below every scalar', () => {
-		// The engine's `compareValues(undefined, 18) < 0` matches an absent/NULL
-		// column (rank 0 < any scalar's rank), so `below` / `to` must match it too.
+	it('compiles below / to on a required column to a bare `<` / `<=`, which bounds an index range', () => {
+		// A required column is NOT NULL in its DDL, so no row can match a null test.
 		expect(compile({ conditions: [cond('age', 'below', [18])] })).toEqual({
-			sql: 'WHERE ("age" < ? OR "age" IS NULL) ORDER BY "id" ASC',
+			sql: 'WHERE "age" < ? ORDER BY "id" ASC',
 			parameters: [18],
 		})
 		expect(compile({ conditions: [cond('age', 'to', [18])] })).toEqual({
-			sql: 'WHERE ("age" <= ? OR "age" IS NULL) ORDER BY "id" ASC',
+			sql: 'WHERE "age" <= ? ORDER BY "id" ASC',
 			parameters: [18],
 		})
+	})
+
+	it('keeps `OR IS NULL` on below / to for a nullable column — a null ranks below every scalar', () => {
+		// The engine's `compareValues(null, 18) < 0` matches a null column, so `below` / `to`
+		// must match its NULL row too.
+		expect(compile({ conditions: [cond('meta', 'below', [18])] }).sql).toBe(
+			'WHERE ("meta" < ? OR "meta" IS NULL) ORDER BY "id" ASC',
+		)
+		expect(compile({ conditions: [cond('meta', 'to', [18])] }).sql).toBe(
+			'WHERE ("meta" <= ? OR "meta" IS NULL) ORDER BY "id" ASC',
+		)
 	})
 
 	it('compiles a flat not(null) to the constant 1 (matches every row)', () => {

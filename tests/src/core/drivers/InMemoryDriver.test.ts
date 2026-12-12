@@ -1,14 +1,16 @@
 import type { Key, Migration, Row, TableSchema } from '@src/core'
 import {
+	captureFailure,
 	compareValues,
 	conformDriver,
+	createDatabase,
 	createInMemoryDriver,
 	isDatabaseError,
 	InMemoryDriver,
 	planMigration,
 	StorageJournal,
 } from '@src/core'
-import { isRecord, seededRandom } from '@orkestrel/contract'
+import { isRecord, seededRandom, stringShape } from '@orkestrel/contract'
 import { collect, requireValue } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
 import {
@@ -107,6 +109,39 @@ describe('InMemoryDriver', () => {
 		expect(rejected).toHaveLength(1)
 		expect(rejected[0]?.reason).toMatchObject({ code: 'CONFLICT' })
 		expect(await driver.keys('t')).toEqual(['a'])
+	})
+
+	it('marks a duplicate-key CONFLICT duplicate and leaves scope CONFLICT errors unmarked', async () => {
+		const driver = createInMemoryDriver()
+		const database = createDatabase({
+			driver,
+			tables: { users: { id: stringShape(), name: stringShape() } },
+		})
+		const users = database.table('users')
+		await users.add({ id: 'u1', name: 'Ada' })
+		const duplicate = await captureFailure(() => driver.insert('users', 'u1', { id: 'u1' }))
+		const added = await captureFailure(() => users.add({ id: 'u1', name: 'Grace' }))
+		const scope = await database.transaction(async (transaction) => ({
+			root: await captureFailure(() => users.add({ id: 'u2', name: 'Alan' })),
+			table: transaction.table('users'),
+		}))
+		const settled = await captureFailure(() => scope.table.add({ id: 'u3', name: 'Edsger' }))
+		expect(duplicate).toMatchObject({
+			code: 'CONFLICT',
+			context: { table: 'users', key: 'u1', duplicate: true },
+		})
+		expect(added).toMatchObject({ code: 'CONFLICT', context: { duplicate: true } })
+		expect(scope.root).toMatchObject({
+			code: 'CONFLICT',
+			message: "Database 'database' has an active transaction",
+		})
+		expect(settled).toMatchObject({ code: 'CONFLICT', message: 'Transaction scope has settled' })
+		expect(
+			[scope.root, settled].map((error) =>
+				isDatabaseError(error) ? Object.hasOwn(error.context ?? {}, 'duplicate') : 'not-database',
+			),
+		).toEqual([false, false])
+		expect(await driver.keys('users')).toEqual(['u1'])
 	})
 
 	it('lists keys and scans every row', async () => {

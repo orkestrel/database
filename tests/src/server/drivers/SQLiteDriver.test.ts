@@ -21,6 +21,7 @@ import type {
 } from '@src/core'
 import {
 	applyQuery,
+	captureFailure,
 	computeAggregate,
 	conformDriver,
 	planRead,
@@ -1158,6 +1159,70 @@ describe('SQLiteDriver', () => {
 			await expect(driver.value.records?.('users', page)).rejects.toMatchObject({
 				code: 'VALIDATION',
 			})
+		})
+	})
+
+	describe('the duplicate mark', () => {
+		it('marks a primary-key CONFLICT duplicate at the root and in a scope, and leaves NOT NULL and scope CONFLICT errors unmarked', async () => {
+			const storage = driver.value
+			await storage.insert('users', 'u1', buildDriverRow('u1'))
+			const duplicate = await captureFailure(() =>
+				storage.insert('users', 'u1', buildDriverRow('u1')),
+			)
+			const missing = await captureFailure(() =>
+				storage.insert('users', 'u2', { id: 'u2', age: 1, active: true }),
+			)
+			const transact = requireValue(storage.transaction).bind(storage)
+			const scope = await transact(async (scoped) => ({
+				duplicate: await captureFailure(() => scoped.insert('users', 'u1', buildDriverRow('u1'))),
+				root: await captureFailure(() => storage.insert('users', 'u3', buildDriverRow('u3'))),
+				scoped,
+			}))
+			const settled = await captureFailure(() =>
+				scope.scoped.insert('users', 'u4', buildDriverRow('u4')),
+			)
+			expect([duplicate, scope.duplicate]).toMatchObject([
+				{ code: 'CONFLICT', context: { duplicate: true, cause: { context: { errcode: 1555 } } } },
+				{ code: 'CONFLICT', context: { duplicate: true, cause: { context: { errcode: 1555 } } } },
+			])
+			expect([missing, scope.root, settled]).toMatchObject([
+				{
+					code: 'CONFLICT',
+					context: { code: 'CONSTRAINT', cause: { context: { errcode: 1299 } } },
+				},
+				{ code: 'CONFLICT', message: 'A transaction is active on this driver' },
+				{ code: 'CONFLICT', message: 'Transaction scope has settled' },
+			])
+			expect(
+				[missing, scope.root, settled].map((error) =>
+					isDatabaseError(error) ? Object.hasOwn(error.context ?? {}, 'duplicate') : 'not-database',
+				),
+			).toEqual([false, false, false])
+			expect(await storage.keys('users')).toEqual(['u1'])
+		})
+
+		it('marks a unique-index CONFLICT duplicate', async () => {
+			const temp = tempDatabasePath()
+			const target = createSQLiteDriver({ path: temp.path })
+			const native = createSQLiteDatabase({ path: temp.path })
+			try {
+				await target.open(SCHEMA)
+				await target.insert('users', 'u1', buildDriverRow('ada'))
+				native.connect()
+				native.execute('CREATE UNIQUE INDEX "unique_name" ON "users" ("name")')
+				const error = await captureFailure(() =>
+					target.insert('users', 'u2', { ...buildDriverRow('ada'), id: 'u2' }),
+				)
+				expect(error).toMatchObject({
+					code: 'CONFLICT',
+					context: { duplicate: true, cause: { context: { errcode: 2067 } } },
+				})
+				expect(await target.keys('users')).toEqual(['u1'])
+			} finally {
+				native.close()
+				await target.close()
+				temp.cleanup()
+			}
 		})
 	})
 

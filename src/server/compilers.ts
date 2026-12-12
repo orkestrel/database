@@ -185,7 +185,9 @@ export function compileJSONTypeSQL(path: readonly string[]): string {
  * `json_extract` returns. `equals`, `not`, `any`, and `none` on a nested path compile through
  * {@link compileNestedSQL}. The core's total order ranks an absent value and `null` below
  * every value, so `below`, `to`, `not`, and `none` match them; the fragments add the
- * column's null test, chosen from its flags. A column that is both optional and nullable
+ * column's null test, chosen from its flags. A required column is `NOT NULL` in its table, so
+ * `below` and `to` compile to the bare `<` or `<=`, which lets the engine bound an index range at
+ * both ends. A column that is both optional and nullable
  * stores explicit `null` as a sentinel — an empty blob for `text` and the text `null`
  * otherwise — so its null test and its value test read `typeof(…)`.
  *
@@ -286,11 +288,21 @@ export function compileConditionSQL(
 		case 'above':
 			return compileBoundSQL(compileGuardedSQL(column + ' > ?', valued), [first], nested, declared)
 		case 'below':
-			return compileBoundSQL('(' + column + ' < ? OR ' + absent + ')', [first], nested, declared)
+			return compileBoundSQL(
+				flags === 'required' ? column + ' < ?' : '(' + column + ' < ? OR ' + absent + ')',
+				[first],
+				nested,
+				declared,
+			)
 		case 'from':
 			return compileBoundSQL(compileGuardedSQL(column + ' >= ?', valued), [first], nested, declared)
 		case 'to':
-			return compileBoundSQL('(' + column + ' <= ? OR ' + absent + ')', [first], nested, declared)
+			return compileBoundSQL(
+				flags === 'required' ? column + ' <= ?' : '(' + column + ' <= ? OR ' + absent + ')',
+				[first],
+				nested,
+				declared,
+			)
 		case 'between':
 			return compileBoundSQL(
 				compileGuardedSQL(column + ' BETWEEN ? AND ?', valued),

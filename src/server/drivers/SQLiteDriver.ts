@@ -89,7 +89,7 @@ import { METADATA_TABLE } from '../constants.js'
  * (`json` columns store / parse JSON text, a `boolean` stores `1` / `0`), so
  * the typed layer above imposes the exact shape. `write` is an
  * `INSERT OR REPLACE` upsert, while `insert` uses a plain `INSERT` and maps its
- * atomic primary-key constraint failure to `CONFLICT`; every other backend
+ * atomic primary-key constraint failure to `CONFLICT` with `context.duplicate` `true`; every other backend
  * `SQLiteError` is contained by the same `DatabaseError` boundary described
  * below. Reads follow the native-first rule {@link DriverInterface} states: `plan` splits
  * each read through {@link planSQLiteQuery}, `records` / `stream` compile the native side
@@ -112,7 +112,9 @@ import { METADATA_TABLE } from '../constants.js'
  * are each one statement, the keys bound as one JSON parameter. Every backend interaction
  * runs through `#guard`, which maps a thrown backend `SQLiteError` (or any
  * unexpected non-`SQLiteError` throw) to a typed {@link DatabaseError} — never
- * a raw backend error escapes `DriverInterface`: `CONSTRAINT` → `CONFLICT`, the
+ * a raw backend error escapes `DriverInterface`: `CONSTRAINT` → `CONFLICT` (carrying
+ * `context.duplicate` `true` for the extended codes `SQLITE_CONSTRAINT_PRIMARYKEY` and
+ * `SQLITE_CONSTRAINT_UNIQUE` only, so a `NOT NULL` failure carries no such field), the
  * wrapper's own `CLOSED` → `CLOSED`, `BUSY` (a locked database that outlasted
  * the configured `timeout`) → a retryable `DRIVER` (`context.retryable` is
  * `true`), and `UNKNOWN` / any other throw → `DRIVER`, `SQLITE_LOCKED` included: a lock the
@@ -1123,7 +1125,7 @@ export class SQLiteDriver implements SQLiteDriverInterface {
 	// Run a synchronous backend interaction, mapping any `SQLiteError` (or
 	// unexpected non-`SQLiteError` throw) to a typed `DatabaseError` so a
 	// backend fault never leaks through `DriverInterface` unwrapped: a
-	// `CONSTRAINT` violation becomes `CONFLICT`; the wrapper's own `CLOSED`
+	// `CONSTRAINT` violation becomes `CONFLICT`, marked `duplicate` for a duplicate key; the wrapper's own `CLOSED`
 	// passes through as `CLOSED`; a `BUSY` (a locked database that outlasted
 	// the configured `timeout`) becomes a `DRIVER` error whose context marks it
 	// `retryable`; `UNKNOWN` and any non-`SQLiteError` throw become `DRIVER`.
@@ -1138,7 +1140,13 @@ export class SQLiteDriver implements SQLiteDriverInterface {
 			if (isDatabaseError(error)) throw error
 			if (isSQLiteError(error)) {
 				if (error.code === 'CONSTRAINT') {
-					throw new DatabaseError('CONFLICT', error.message, { cause: error, code: error.code })
+					// SQLITE_CONSTRAINT_PRIMARYKEY (1555) and SQLITE_CONSTRAINT_UNIQUE (2067) name a duplicate key.
+					const errcode = error.context?.errcode
+					throw new DatabaseError('CONFLICT', error.message, {
+						cause: error,
+						code: error.code,
+						...(errcode === 1555 || errcode === 2067 ? { duplicate: true } : {}),
+					})
 				}
 				if (error.code === 'CLOSED') {
 					throw new DatabaseError('CLOSED', error.message, { cause: error, code: error.code })

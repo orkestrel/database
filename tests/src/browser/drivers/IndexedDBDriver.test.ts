@@ -210,6 +210,42 @@ describe('IndexedDBDriver', () => {
 			expect(['Ada', 'Grace']).toContain((await driver.value.read('users', 'u1'))?.name)
 		})
 
+		it('marks a duplicate-key CONFLICT duplicate and leaves a settled-scope CONFLICT unmarked', async () => {
+			const databaseName = mintDatabase('database-duplicate-mark')
+			const idb = createIndexedDBDriver(databaseName)
+			const database = createDatabase({
+				driver: idb,
+				tables: { users: { id: stringShape(), name: stringShape() } },
+			})
+			try {
+				const users = database.table('users')
+				await users.add({ id: 'u1', name: 'Ada' })
+				const duplicate = await captureFailure(() =>
+					idb.insert('users', 'u1', { id: 'u1', name: 'Grace' }),
+				)
+				const added = await captureFailure(() => users.add({ id: 'u1', name: 'Grace' }))
+				const scoped = await database.transaction(async (transaction) => transaction.table('users'))
+				const settled = await captureFailure(() => scoped.add({ id: 'u2', name: 'Alan' }))
+				expect([duplicate, added]).toMatchObject([
+					{ code: 'CONFLICT', context: { duplicate: true } },
+					{ code: 'CONFLICT', context: { duplicate: true } },
+				])
+				expect(settled).toMatchObject({
+					code: 'CONFLICT',
+					message: 'Transaction scope has settled',
+				})
+				expect(
+					isDatabaseError(settled)
+						? Object.hasOwn(settled.context ?? {}, 'duplicate')
+						: 'not-database',
+				).toBe(false)
+				expect(await users.keys()).toEqual(['u1'])
+			} finally {
+				await database.close()
+				await deleteDatabase(databaseName)
+			}
+		})
+
 		it('rejects pre-aborted and actively aborted inserts without storing a row', async () => {
 			const before = new AbortController()
 			before.abort('stop before insert')

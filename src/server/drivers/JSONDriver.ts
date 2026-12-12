@@ -157,6 +157,10 @@ export class JSONDriver implements DriverInterface {
 	 * Inserts one row at a key, or each listed row at the key of the same position, rejecting
 	 * `CONFLICT` with no row applied when a key already exists, then persists the file.
 	 *
+	 * @remarks
+	 * That `CONFLICT` comes from the in-memory store and carries `context.duplicate` as `true`; the
+	 * `CONFLICT` a root call raises while a transaction is active carries no such field.
+	 *
 	 * @param table - The table to write
 	 * @param keys - One key, or the keys of the rows
 	 * @param rows - One row, or the rows in key order

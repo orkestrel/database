@@ -119,6 +119,9 @@ export class InMemoryDriver implements VersionedDriverInterface {
 	 * Inserts one row at a key, or each listed row at the key of the same position, rejecting
 	 * `CONFLICT` with no row applied when a key already exists.
 	 *
+	 * @remarks
+	 * That `CONFLICT` carries `context.duplicate` as `true`, beside the `table` and the taken `key`.
+	 *
 	 * @param table - The table to write
 	 * @param keys - One key, or the keys of the rows
 	 * @param rows - One row, or the rows in key order
@@ -147,6 +150,7 @@ export class InMemoryDriver implements VersionedDriverInterface {
 			throw new DatabaseError('CONFLICT', `Row '${taken}' already exists in table '${table}'`, {
 				table,
 				key: taken,
+				duplicate: true,
 			})
 		}
 		this.#apply(table, this.#own(table, entries))

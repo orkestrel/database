@@ -1,5 +1,6 @@
 import type { DatabaseEventMap, TableSchema, StorageInterface } from '@src/core'
 import {
+	captureFailure,
 	conformDriver,
 	createDatabase,
 	isDatabaseError,
@@ -203,6 +204,37 @@ describe('JSONDriver', () => {
 				meta,
 			})
 			expect((await fixture.value.driver.read('users', 'u1'))?.meta).toEqual(meta)
+		})
+	})
+
+	describe('the duplicate mark', () => {
+		it('marks a duplicate-key CONFLICT duplicate at the root and in a scope, and leaves scope CONFLICT errors unmarked', async () => {
+			const driver = fixture.value.driver
+			const row = { id: 'u1', name: 'Ada', age: 36, active: true }
+			await driver.insert('users', 'u1', row)
+			const duplicate = await captureFailure(() => driver.insert('users', 'u1', row))
+			const scope = await driver.transaction(async (storage) => ({
+				duplicate: await captureFailure(() => storage.insert('users', 'u1', row)),
+				root: await captureFailure(() => driver.insert('users', 'u2', { ...row, id: 'u2' })),
+				storage,
+			}))
+			const settled = await captureFailure(() =>
+				scope.storage.insert('users', 'u3', { ...row, id: 'u3' }),
+			)
+			expect([duplicate, scope.duplicate]).toMatchObject([
+				{ code: 'CONFLICT', context: { table: 'users', key: 'u1', duplicate: true } },
+				{ code: 'CONFLICT', context: { table: 'users', key: 'u1', duplicate: true } },
+			])
+			expect([scope.root, settled]).toMatchObject([
+				{ code: 'CONFLICT', message: 'A transaction is active on this driver' },
+				{ code: 'CONFLICT', message: 'Transaction scope has settled' },
+			])
+			expect(
+				[scope.root, settled].map((error) =>
+					isDatabaseError(error) ? Object.hasOwn(error.context ?? {}, 'duplicate') : 'not-database',
+				),
+			).toEqual([false, false])
+			expect(await driver.keys('users')).toEqual(['u1'])
 		})
 	})
 

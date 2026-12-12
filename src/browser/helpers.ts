@@ -634,8 +634,8 @@ export function planIndexedDBQuery(
  *
  * @remarks
  * No backend fault may leak through `DriverInterface` as a raw `IndexedDBError`.
- * `CONSTRAINT` (a unique-key violation) is a `CONFLICT` — the same code every
- * other backend uses for a duplicate key. `CLOSED`/`NOT_OPEN`/`INVALID` (the
+ * `CONSTRAINT` (a unique-key violation) is a `CONFLICT` whose `context.duplicate` is `true` —
+ * the same code and mark every other backend uses for a duplicate key. `CLOSED`/`NOT_OPEN`/`INVALID` (the
  * connection is gone, never opened, or the native handle is stale) collapse to
  * `CLOSED`. `QUOTA` and `RECORD` (a stored value that is no record) are `DRIVER` faults
  * carrying a machine-readable `context.code` so a caller can branch without parsing the
@@ -657,13 +657,14 @@ export function planIndexedDBQuery(
  * import { IndexedDBError } from '@orkestrel/indexeddb'
  *
  * mapIndexedDBError(new IndexedDBError('CONSTRAINT', 'duplicate key')).code // 'CONFLICT'
+ * mapIndexedDBError(new IndexedDBError('CONSTRAINT', 'duplicate key')).context?.duplicate // true
  * mapIndexedDBError(new IndexedDBError('RECORD', 'not a record')).context?.code // 'RECORD'
  * ```
  */
 export function mapIndexedDBError(error: IndexedDBError): DatabaseError {
 	switch (error.code) {
 		case 'CONSTRAINT':
-			return new DatabaseError('CONFLICT', error.message, { cause: error })
+			return new DatabaseError('CONFLICT', error.message, { cause: error, duplicate: true })
 		case 'CLOSED':
 		case 'NOT_OPEN':
 		case 'INVALID':
