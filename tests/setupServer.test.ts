@@ -1075,7 +1075,7 @@ describe('readChangeCounter, databasePath, and rejectPhysicalOpen', () => {
 			database.close()
 			expect(readChangeCounter(path)).toBe(before + 1)
 		} finally {
-			teardown.destroy()
+			await teardown.destroy()
 		}
 		expect(existsSync(path)).toBe(false)
 
