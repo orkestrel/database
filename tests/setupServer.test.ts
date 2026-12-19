@@ -86,6 +86,7 @@ import {
 	sqliteDatabase,
 	tempDatabasePath,
 	tempTypeScriptProject,
+	TLA_CASES,
 	TRANSACTION_SCHEMA,
 	WORKSPACE_ROOT,
 } from './setupServer.js'
@@ -1290,5 +1291,22 @@ describe('matrix loaders, subject runners, and StateScenario executors', () => {
 		expect(await collectCursorMatrixCases()).toHaveLength(64)
 		await expect(executeDatabaseLifecycleScenarios('memory')).resolves.toBeUndefined()
 		await expect(executeCursorLifecycleScenarios()).resolves.toBeUndefined()
+	})
+})
+
+describe('TLA_CASES', () => {
+	it('freezes the expected concurrency specification entries', () => {
+		expect(Object.isFrozen(TLA_CASES)).toBe(true)
+		expect(
+			TLA_CASES.map((entry) => entry.name).toSorted((left, right) =>
+				left.localeCompare(right, 'en'),
+			),
+		).toStrictEqual([
+			'databaseContextLifecycle',
+			'indexedDBDriverLifecycle',
+			'jsonDriverQueue',
+			'scopedIteratorClose',
+			'storageJournalClear',
+		])
 	})
 })

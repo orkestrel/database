@@ -7,6 +7,7 @@ import type {
 	MatrixTransitionOptions,
 	MatrixValue,
 	StateScenario,
+	TLACase,
 } from '@orkestrel/test'
 import {
 	attempt,
@@ -3705,3 +3706,122 @@ export async function executeCursorLifecycleScenarios(): Promise<void> {
 		}
 	})
 }
+
+/** Lists the bounded TLA-ts concurrency specifications and their planted negative controls. */
+export const TLA_CASES: readonly TLACase[] = Object.freeze([
+	Object.freeze({
+		name: 'databaseContextLifecycle',
+		subjects: Object.freeze(['src/core/DatabaseContext.ts']),
+		deadlock: false,
+		invariants: Object.freeze([
+			'noEarlySecondClose',
+			'noOpenAfterClose',
+			'noReconcileAfterClose',
+			'noTxEnterAfterAbort',
+		]),
+		states: 224,
+		controls: Object.freeze([
+			Object.freeze({
+				target: 'noEarlySecondClose',
+				from: "if (state.closing === 'draining') {\n\t\tstate.secondClose = 'waiting'\n\t\treturn\n\t}",
+				to: "if (state.closing === 'draining') {\n\t\tstate.secondCloseFinishedAt = state.closing\n\t\tstate.secondClose = 'done'\n\t\treturn\n\t}",
+			}),
+			Object.freeze({
+				target: 'noOpenAfterClose',
+				from: "if (state.status === 'closed') {\n\t\tstate.openPhase = 'rejected'\n\t\treturn\n\t}",
+				to: '',
+			}),
+			Object.freeze({
+				target: 'noReconcileAfterClose',
+				from: "if (state.status === 'closed') {\n\t\tstate.reconcilePhase = 'aborted'\n\t\treturn\n\t}",
+				to: '',
+			}),
+			Object.freeze({
+				target: 'noTxEnterAfterAbort',
+				from: "if (state.txSignal === 'aborted') {\n\t\tstate.txPhase = 'aborted'\n\t\treturn\n\t}",
+				to: '',
+			}),
+		]),
+	}),
+	Object.freeze({
+		name: 'storageJournalClear',
+		subjects: Object.freeze(['src/core/StorageJournal.ts']),
+		deadlock: false,
+		invariants: Object.freeze(['priorNeverSeesPostClear', 'restorePreservesPreTxRow']),
+		states: 36,
+		controls: Object.freeze([
+			Object.freeze({
+				target: 'priorNeverSeesPostClear',
+				from: "if (state.writePhase === 'reading') return",
+				to: '',
+			}),
+			Object.freeze({
+				target: 'restorePreservesPreTxRow',
+				from: "if (state.clearPhase !== 'captured') return\n\tif (state.writePhase === 'reading') return",
+				to: "if (state.clearPhase !== 'captured') return",
+			}),
+		]),
+	}),
+	Object.freeze({
+		name: 'scopedIteratorClose',
+		subjects: Object.freeze(['src/core/ScopedIterator.ts']),
+		deadlock: false,
+		invariants: Object.freeze(['noSourceNextAfterClean', 'returnAtMostOnce']),
+		states: 20,
+		controls: Object.freeze([
+			Object.freeze({
+				target: 'noSourceNextAfterClean',
+				from: "if (state.cleaned === 'yes') {\n\t\tstate.nextPhase = 'stopped'\n\t\treturn\n\t}",
+				to: '',
+			}),
+			Object.freeze({
+				target: 'returnAtMostOnce',
+				from: "if (state.cleaned === 'yes') return\n\tstate.cleaned = 'yes'",
+				to: "state.cleaned = 'yes'",
+			}),
+		]),
+	}),
+	Object.freeze({
+		name: 'indexedDBDriverLifecycle',
+		subjects: Object.freeze(['src/browser/drivers/IndexedDBDriver.ts']),
+		deadlock: false,
+		invariants: Object.freeze(['noStaleEpochPublish', 'noPublishWhileClosed']),
+		states: 16,
+		controls: Object.freeze([
+			Object.freeze({
+				target: 'noStaleEpochPublish',
+				from: "if (state.epoch !== state.open1Epoch) {\n\t\tstate.open1Phase = 'aborted'\n\t\treturn\n\t}",
+				to: '',
+			}),
+			Object.freeze({
+				target: 'noPublishWhileClosed',
+				from: "state.epoch = state.epoch === 0 ? 1 : 2\n\tstate.closed = 'yes'",
+				to: "state.closed = 'yes'",
+			}),
+		]),
+	}),
+	Object.freeze({
+		name: 'jsonDriverQueue',
+		subjects: Object.freeze(['src/server/drivers/JSONDriver.ts']),
+		deadlock: false,
+		invariants: Object.freeze(['noConcurrentWriters', 'noRootDuringTx', 'noCommitAfterPreAbort']),
+		states: 32,
+		controls: Object.freeze([
+			Object.freeze({
+				target: 'noConcurrentWriters',
+				from: "if (state.txPhase !== 'queued') return\n\tif (state.chainBusy === 'yes') return",
+				to: "if (state.txPhase !== 'queued') return",
+			}),
+			Object.freeze({
+				target: 'noRootDuringTx',
+				from: "if (state.writePhase !== 'queued') return\n\tif (state.chainBusy === 'yes') return",
+				to: "if (state.writePhase !== 'queued') return",
+			}),
+			Object.freeze({
+				target: 'noCommitAfterPreAbort',
+				from: "if (state.writeSignal === 'aborted') {\n\t\tstate.writePhase = 'aborted'\n\t\treturn\n\t}",
+				to: '',
+			}),
+		]),
+	}),
+])
