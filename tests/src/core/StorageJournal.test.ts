@@ -1,7 +1,7 @@
 import { createInMemoryDriver, StorageJournal, StorageRecorder, tallyCalls } from '@src/core'
 import { waitForDelay } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
-import { interceptStorage, tableSchemas } from '../../setup.js'
+import { DatabaseSwitch, interceptStorage, tableSchemas } from '../../setup.js'
 
 // `StorageJournal` over a real Memory driver: the prior row of each touched key is read once,
 // on its first touch, and restored on request; a clear captures its table alone. The adverse
@@ -172,5 +172,30 @@ describe('StorageJournal — adverse orderings', () => {
 		)
 		expect(value).toMatchObject({ code: 'VALIDATION' })
 		expect(calls).toEqual([])
+	})
+
+	it('waits for pending prior reads before clearing the table so rollback restores the row', async () => {
+		const memory = createInMemoryDriver()
+		await memory.open(tableSchemas('users'))
+		await memory.write('users', 'u1', { id: 'u1', n: 1 })
+		const gate = Promise.withResolvers<void>()
+		const gated = new DatabaseSwitch()
+		const driver = interceptStorage(memory, {
+			async read(table, keys) {
+				if (keys.length === 1 && !gated.active) {
+					gated.enable()
+					await gate.promise
+				}
+				return memory.read(table, keys)
+			},
+		})
+		const journal = new StorageJournal(driver)
+		const write = journal.write('users', 'u1', { id: 'u1', n: 2 })
+		const clear = journal.clear('users')
+		await waitForDelay(10)
+		gate.resolve()
+		await Promise.all([write, clear])
+		await journal.restore()
+		expect(await memory.read('users', 'u1')).toEqual({ id: 'u1', n: 1 })
 	})
 })

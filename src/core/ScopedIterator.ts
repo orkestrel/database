@@ -50,6 +50,7 @@ export class ScopedIterator<T> implements ScopedIteratorInterface<T> {
 	async #next(): Promise<IteratorResult<T>> {
 		if (this.#cleaned) return { done: true, value: undefined }
 		await this.#ready()
+		if (this.#cleaned) return { done: true, value: undefined }
 		const result = await this.#source.next()
 		if (result.done === true) this.#cleaned = true
 		return result
@@ -65,6 +66,7 @@ export class ScopedIterator<T> implements ScopedIteratorInterface<T> {
 	}
 
 	async #throw(error: unknown): Promise<IteratorResult<T>> {
+		if (this.#cleaned) throw error
 		if (this.#source.throw !== undefined) {
 			const result = await this.#source.throw(error)
 			if (result.done === true) this.#cleaned = true

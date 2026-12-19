@@ -143,10 +143,12 @@ export class StorageJournal implements StorageJournalInterface {
 			this.#tables.set(table, captured)
 			// A failed capture recorded no rows and stopped its clear, so a later clear captures again.
 			captured.catch(() => {
-				this.#tables.delete(table)
+				if (this.#tables.get(table) === captured) this.#tables.delete(table)
 			})
 		}
 		await captured
+		const priors = this.#keys.get(table)
+		if (priors !== undefined) await Promise.allSettled(priors.values())
 		await this.#source.clear(table)
 	}
 
@@ -208,16 +210,14 @@ export class StorageJournal implements StorageJournalInterface {
 		const fresh = [...new Set(keys)].filter((key) => !priors.has(key))
 		if (fresh.length > 0) {
 			const read = this.#source.read(table, fresh)
+			const entries = fresh.map((key, index) => [key, read.then((rows) => rows[index])] as const)
+			for (const [key, entry] of entries) priors.set(key, entry)
 			// A failed read recorded no prior row, so a later touch of these keys reads them again.
 			read.catch(() => {
-				for (const key of fresh) priors.delete(key)
+				for (const [key, entry] of entries) {
+					if (priors.get(key) === entry) priors.delete(key)
+				}
 			})
-			for (const [index, key] of fresh.entries()) {
-				priors.set(
-					key,
-					read.then((rows) => rows[index]),
-				)
-			}
 		}
 		await Promise.all(keys.map((key) => priors.get(key)))
 	}

@@ -116,6 +116,46 @@ describe('IndexedDBDriver', () => {
 		})
 	})
 
+	describe('close and open races', () => {
+		it('rejects an in-flight open with CLOSED and leaves the driver closed when close arrives mid-open', async () => {
+			const racedName = mintDatabase('database-idbdriver-close-race')
+			const blocker = createIndexedDBDatabase({ name: racedName, version: 1, stores: {} })
+			await blocker.connect()
+			const changed = Promise.withResolvers<void>()
+			blocker.database.addEventListener('versionchange', () => changed.resolve(), { once: true })
+			const raced = createIndexedDBDriver(racedName)
+			const opening = raced.open(tableSchemas('users'))
+			try {
+				await changed.promise
+				await raced.close()
+			} finally {
+				blocker.close()
+			}
+			await expect(opening).rejects.toMatchObject({ code: 'CLOSED' })
+			await expect(raced.read('users', 'u1')).rejects.toMatchObject({ code: 'CLOSED' })
+			await deleteDatabase(racedName)
+		})
+
+		it('supersedes an earlier blocked open without leaking its handle when a second open starts', async () => {
+			const racedName = mintDatabase('database-idbdriver-open-race')
+			const blocker = createIndexedDBDatabase({ name: racedName, version: 1, stores: {} })
+			await blocker.connect()
+			const changed = Promise.withResolvers<void>()
+			blocker.database.addEventListener('versionchange', () => changed.resolve(), { once: true })
+			const raced = createIndexedDBDriver(racedName)
+			const first = raced.open(tableSchemas('users'))
+			await changed.promise
+			const second = raced.open(tableSchemas('posts'))
+			blocker.close()
+			await expect(first).rejects.toMatchObject({ code: 'CLOSED' })
+			await expect(second).resolves.toBeUndefined()
+			await raced.write('posts', 'p1', { id: 'p1' })
+			expect(await raced.read('posts', 'p1')).toEqual({ id: 'p1' })
+			await raced.close()
+			await deleteDatabase(racedName)
+		})
+	})
+
 	afterEach(async () => {
 		await driver.value.close()
 		await deleteDatabase(name.value)

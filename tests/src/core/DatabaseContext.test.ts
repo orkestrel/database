@@ -179,6 +179,86 @@ describe('lifecycle', () => {
 		expect(context.error).toBe(errors.handler)
 		expect(context.version).toBeUndefined()
 	})
+
+	it('waits for an in-flight close to finish draining and closing the driver across concurrent closes', async () => {
+		const opGate = Promise.withResolvers<void>()
+		const driverCloseGate = Promise.withResolvers<void>()
+		const driverCloseEntered = Promise.withResolvers<void>()
+		const firstSettled = new DatabaseSwitch()
+		const secondSettled = new DatabaseSwitch()
+		const context = new DatabaseContext({
+			driver: createInMemoryAdapter(createInMemoryDriver(), {
+				close: async () => {
+					driverCloseEntered.resolve()
+					await driverCloseGate.promise
+				},
+			}),
+			tables: {},
+		})
+		await context.open()
+		void context.track(() => opGate.promise)
+		const first = context.close().then(() => {
+			firstSettled.enable()
+		})
+		const second = context.close().then(() => {
+			secondSettled.enable()
+		})
+		await Promise.resolve()
+		expect(firstSettled.active).toBe(false)
+		expect(secondSettled.active).toBe(false)
+		opGate.resolve()
+		await driverCloseEntered.promise
+		expect(firstSettled.active).toBe(false)
+		expect(secondSettled.active).toBe(false)
+		driverCloseGate.resolve()
+		await Promise.all([first, second])
+		expect(firstSettled.active).toBe(true)
+		expect(secondSettled.active).toBe(true)
+		expect(context.status).toBe('closed')
+	})
+
+	it('rejects open with CLOSED while close is draining root work', async () => {
+		const opGate = Promise.withResolvers<void>()
+		const context = contextFor('users')
+		await context.open()
+		void context.track(() => opGate.promise)
+		const closing = context.close()
+		await expect(context.open()).rejects.toMatchObject({ code: 'CLOSED' })
+		opGate.resolve()
+		await closing
+		expect(context.status).toBe('closed')
+	})
+
+	it('aborts reconciliation and rejects open with CLOSED when close arrives during driver open', async () => {
+		const openGate = Promise.withResolvers<void>()
+		const openEntered = Promise.withResolvers<void>()
+		const { driver, stampCalls, migrateCalls } = createReconciliationDriver({
+			metadata: true,
+			stamp: true,
+			migrate: true,
+		})
+		const context = new DatabaseContext({
+			driver: createInMemoryAdapter(driver, {
+				open: async (schema) => {
+					openEntered.resolve()
+					await openGate.promise
+					await driver.open(schema)
+				},
+			}),
+			tables: {},
+			version: 2,
+		})
+		context.register(tableSchemas('users'))
+		const opening = context.open()
+		await openEntered.promise
+		const closing = context.close()
+		openGate.resolve()
+		await expect(opening).rejects.toMatchObject({ code: 'CLOSED' })
+		await expect(closing).resolves.toBeUndefined()
+		expect(stampCalls.length).toBe(0)
+		expect(migrateCalls.length).toBe(0)
+		expect(context.status).toBe('closed')
+	})
 })
 
 describe('admission', () => {
@@ -310,6 +390,26 @@ describe('transaction', () => {
 		})
 		expect(scopes[0]).toBeInstanceOf(TransactionScope)
 		expect(scopes[0]).not.toBe(scopes[1])
+	})
+
+	it('rejects ABORTED without entering the scope when the signal aborts while draining prior work', async () => {
+		const opGate = Promise.withResolvers<void>()
+		const context = contextFor('users')
+		await context.open()
+		void context.track(() => opGate.promise)
+		const controller = new AbortController()
+		const entered = new DatabaseSwitch()
+		const tx = context.transaction(
+			async () => {
+				entered.enable()
+				return { success: true, value: 1 }
+			},
+			{ signal: controller.signal },
+		)
+		controller.abort('aborted during drain')
+		opGate.resolve()
+		await expect(tx).rejects.toMatchObject({ code: 'ABORTED' })
+		expect(entered.active).toBe(false)
 	})
 })
 

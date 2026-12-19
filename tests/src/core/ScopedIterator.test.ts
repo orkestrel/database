@@ -263,4 +263,31 @@ describe('ScopedIterator', () => {
 		await expect(scope.drain()).rejects.toBe(reason)
 		expect(nexts.count).toBe(0)
 	})
+
+	it('skips advancing the source when return completes while ready is still pending', async () => {
+		const gate = Promise.withResolvers<void>()
+		const nexts = new DatabaseCounter()
+		const returns = new DatabaseCounter()
+		const source = new IteratorSource<number>({
+			async next() {
+				nexts.next()
+				return { done: false, value: 1 }
+			},
+			async return() {
+				returns.next()
+				return { done: true, value: undefined }
+			},
+		})
+		const scope = new TransactionScope()
+		const iterator = new ScopedIterator(source, {
+			admission: scope,
+			ready: () => gate.promise,
+		})
+		const pending = iterator.next()
+		await expect(iterator.return()).resolves.toEqual({ done: true, value: undefined })
+		gate.resolve()
+		await expect(pending).resolves.toEqual({ done: true, value: undefined })
+		expect(nexts.count).toBe(0)
+		expect(returns.count).toBe(1)
+	})
 })

@@ -128,6 +128,7 @@ export class IndexedDBDriver implements DriverInterface {
 	#identities = new Map<string, object>()
 	#schema = new Map<string, TableSchema>()
 	#database: IndexedDBDatabaseInterface | undefined
+	#epoch = 0
 
 	constructor(name: string) {
 		this.#name = name
@@ -150,6 +151,8 @@ export class IndexedDBDriver implements DriverInterface {
 				{ table: METADATA_STORE },
 			)
 		}
+		this.#epoch += 1
+		const epoch = this.#epoch
 		this.#database?.close()
 		this.#database = undefined
 		this.#schema = new Map()
@@ -162,6 +165,7 @@ export class IndexedDBDriver implements DriverInterface {
 			// wholesale instead of retaining ghost tables the caller no longer
 			// declared.
 			const [stores, version, persisted, indexes] = await this.#bootstrap()
+			this.#verify(epoch)
 			if (persisted !== undefined) {
 				for (const table of persisted.schema) {
 					if (!stores.includes(table.name)) {
@@ -185,7 +189,10 @@ export class IndexedDBDriver implements DriverInterface {
 					.map((index) => [table.name, index] as const)
 			})
 			const current = undeclared.length === 0 ? version : version + 1
-			if (undeclared.length > 0) await this.#reconcile(map, current, undeclared)
+			if (undeclared.length > 0) {
+				await this.#reconcile(map, current, undeclared)
+				this.#verify(epoch)
+			}
 			const database = createIndexedDBDatabase({
 				name: this.#name,
 				...(persisted === undefined ? {} : { version: current }),
@@ -193,6 +200,7 @@ export class IndexedDBDriver implements DriverInterface {
 			})
 			try {
 				await database.connect()
+				this.#verify(epoch)
 			} catch (error) {
 				database.close()
 				throw error
@@ -205,7 +213,7 @@ export class IndexedDBDriver implements DriverInterface {
 			this.#identities = identities
 			this.#database = database
 		} catch (error) {
-			this.#identities = new Map()
+			if (this.#epoch === epoch) this.#identities = new Map()
 			throw this.#wrap(error)
 		}
 	}
@@ -214,6 +222,7 @@ export class IndexedDBDriver implements DriverInterface {
 	 * Closes the IndexedDB database.
 	 */
 	async close(): Promise<void> {
+		this.#epoch += 1
 		this.#database?.close()
 		this.#database = undefined
 	}
@@ -530,11 +539,14 @@ export class IndexedDBDriver implements DriverInterface {
 			}
 			return
 		}
+		this.#epoch += 1
+		const epoch = this.#epoch
 		// Project the post-migration shape into a local copy first — `#schema`
 		// stays untouched until the upgrade actually commits, so a mid-upgrade
 		// failure never leaves the driver's bookkeeping ahead of the real database.
 		try {
 			await current.connect()
+			this.#verify(epoch)
 			const version = current.version
 			current.close()
 			this.#database = undefined
@@ -547,6 +559,7 @@ export class IndexedDBDriver implements DriverInterface {
 			})
 			try {
 				await database.connect()
+				this.#verify(epoch)
 			} catch (error) {
 				database.close()
 				throw error
@@ -556,11 +569,12 @@ export class IndexedDBDriver implements DriverInterface {
 			this.#schema = schema
 			this.#identities = identities
 		} catch (error) {
+			if (this.#epoch !== epoch) throw this.#migrationError(error)
 			current.close()
 			this.#database = undefined
 			const cause = this.#migrationError(error)
 			try {
-				await this.#reopen()
+				await this.#reopen(epoch)
 			} catch (recoveryError) {
 				this.#database = undefined
 				throw new DatabaseError('DRIVER', 'IndexedDB migration and recovery failed', {
@@ -1067,9 +1081,18 @@ export class IndexedDBDriver implements DriverInterface {
 		return stores
 	}
 
+	#verify(epoch: number): void {
+		if (this.#epoch !== epoch) {
+			throw new DatabaseError('CLOSED', `IndexedDB database '${this.#name}' was closed`, {
+				name: this.#name,
+			})
+		}
+	}
+
 	// Like `open`, a database with stored metadata reopens pinned, so recovery runs no reconcile.
-	async #reopen(): Promise<void> {
+	async #reopen(epoch: number): Promise<void> {
 		const [, version, persisted] = await this.#bootstrap()
+		this.#verify(epoch)
 		const database = createIndexedDBDatabase({
 			name: this.#name,
 			...(persisted === undefined ? {} : { version }),
@@ -1077,6 +1100,7 @@ export class IndexedDBDriver implements DriverInterface {
 		})
 		try {
 			await database.connect()
+			this.#verify(epoch)
 			this.#database = database
 		} catch (error) {
 			database.close()

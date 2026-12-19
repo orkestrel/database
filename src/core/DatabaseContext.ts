@@ -63,6 +63,7 @@ export class DatabaseContext implements DatabaseContextInterface {
 	readonly #transactions = new Set<TransactionScopeInterface>()
 	#status: DatabaseStatus = 'idle'
 	#ready: Promise<void> | undefined
+	#closing: Promise<void> | undefined
 	#failure: { readonly error: unknown } | undefined
 
 	constructor(options: DatabaseOptions) {
@@ -153,22 +154,25 @@ export class DatabaseContext implements DatabaseContextInterface {
 
 	async open(): Promise<void> {
 		this.#outside()
+		if (this.#status === 'closed') {
+			throw new DatabaseError('CLOSED', `Database '${this.#name}' is closed`, {
+				name: this.#name,
+			})
+		}
 		await this.connect()
 	}
 
 	async close(): Promise<void> {
 		this.#outside()
+		if (this.#closing !== undefined) return this.#closing
 		if (this.#status === 'closed') return
 		this.#status = 'closed'
+		const closing = this.#close()
+		this.#closing = closing
 		try {
-			await this.#drain()
-			const ready = this.#ready
-			if (ready !== undefined) await Promise.allSettled([ready])
-			this.#ready = undefined
-			await this.#driver.close()
-			this.#emitter.emit('close')
+			await closing
 		} finally {
-			this.#emitter.destroy()
+			if (this.#closing === closing) this.#closing = undefined
 		}
 	}
 
@@ -183,6 +187,11 @@ export class DatabaseContext implements DatabaseContextInterface {
 		const readiness = this.#driver
 			.open(this.#schema)
 			.then(async () => {
+				if (this.#status === 'closed') {
+					throw new DatabaseError('CLOSED', `Database '${this.#name}' is closed`, {
+						name: this.#name,
+					})
+				}
 				if (this.#status === 'idle') {
 					this.#status = 'open'
 					this.#emitter.emit('open')
@@ -230,7 +239,9 @@ export class DatabaseContext implements DatabaseContextInterface {
 		this.#transactions.add(lifetime)
 		try {
 			await this.#drain()
+			checkAbort(options?.signal)
 			await this.connect()
+			checkAbort(options?.signal)
 			if (this.#driver.transaction !== undefined) {
 				const rejection = new AbortController()
 				try {
@@ -327,9 +338,23 @@ export class DatabaseContext implements DatabaseContextInterface {
 		}
 	}
 
+	async #close(): Promise<void> {
+		try {
+			await this.#drain()
+			const ready = this.#ready
+			if (ready !== undefined) await Promise.allSettled([ready])
+			this.#ready = undefined
+			await this.#driver.close()
+			this.#emitter.emit('close')
+		} finally {
+			this.#emitter.destroy()
+		}
+	}
+
 	async #drain(): Promise<void> {
-		if (this.#operations.size === 0) return
-		await Promise.allSettled(this.#operations)
+		while (this.#operations.size > 0) {
+			await Promise.allSettled(this.#operations)
+		}
 	}
 
 	async #reconcile(): Promise<void> {
@@ -341,6 +366,11 @@ export class DatabaseContext implements DatabaseContextInterface {
 			return
 		}
 		const metadata = await this.#driver.metadata()
+		if (this.#status === 'closed') {
+			throw new DatabaseError('CLOSED', `Database '${this.#name}' is closed`, {
+				name: this.#name,
+			})
+		}
 		if (metadata === undefined) {
 			await this.#stamp()
 			return
@@ -396,6 +426,11 @@ export class DatabaseContext implements DatabaseContextInterface {
 
 	async #transition(deployed: readonly TableSchema[], plan: Migration): Promise<void> {
 		await this.#driver.open(deployed)
+		if (this.#status === 'closed') {
+			throw new DatabaseError('CLOSED', `Database '${this.#name}' is closed`, {
+				name: this.#name,
+			})
+		}
 		await this.#apply(plan)
 		if (this.#status === 'idle') {
 			this.#status = 'open'
