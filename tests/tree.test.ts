@@ -1,5 +1,6 @@
 import type { TLACase } from '@orkestrel/test'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import * as tla from 'tla'
 import {
 	appendMatrixConflict,
@@ -7,6 +8,7 @@ import {
 	filterMatrixDistinct,
 	renderTLAFindings,
 	replaceMatrixOutcome,
+	resolveRoot,
 	scanMatrix,
 	scanMatrixCases,
 	scanMatrixIdle,
@@ -41,7 +43,7 @@ import {
 } from './setupServer.js'
 
 const TLA_DIRECTORY = join(import.meta.dirname, 'fixtures', 'tla')
-const PACKAGE_ROOT = join(import.meta.dirname, '..')
+const PACKAGE_ROOT = fileURLToPath(resolveRoot(import.meta))
 
 describe('decision matrices — database lifecycle and cross-driver parity', () => {
 	it('passes structural soundness, transition completeness, catalog coverage, dead-row, and spoken checks', () => {

@@ -41,6 +41,7 @@ import {
 	createTeardown,
 	executeScenarios,
 	parseMatrix,
+	resolveRoot,
 	waitForEvent,
 } from '@orkestrel/test'
 import type { JSONDriver } from '@src/server'
@@ -972,7 +973,7 @@ export function driverSchema(options?: {
 }
 
 // This workspace's root.
-export const WORKSPACE_ROOT = fileURLToPath(new URL('../', import.meta.url))
+export const WORKSPACE_ROOT = fileURLToPath(resolveRoot(import.meta))
 
 // Guide fence coordinates used by the setup proof.
 export const GUIDE_LINES = [
