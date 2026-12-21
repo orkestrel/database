@@ -399,7 +399,7 @@ describe('readProjectAliases', () => {
 	})
 
 	it('refuses a project the compiler cannot print the configuration of', () => {
-		expect(() => readProjectAliases(join(WORKSPACE_ROOT, 'tmp', 'absent-tsconfig.json'))).toThrow(
+		expect(() => readProjectAliases(join(WORKSPACE_ROOT, 'absent-tsconfig.json'))).toThrow(
 			/The compiler refused to print the configuration of .*absent-tsconfig\.json/,
 		)
 	})
