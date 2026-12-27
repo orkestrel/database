@@ -594,6 +594,67 @@ export interface StorageInterface {
 }
 
 /**
+ * Describes one validated, key-bound storage mutation in a driver batch.
+ *
+ * @remarks
+ * Discriminated on `operation` (`'write' | 'insert' | 'delete' | 'clear'`), matching the four
+ * mutation methods of {@link StorageInterface}. Primary keys on `'write'` and `'insert'` are
+ * already resolved and paired positionally with `rows` (`keys.length === rows.length`).
+ */
+export type StorageOperation =
+	| {
+			readonly operation: 'write'
+			readonly table: string
+			readonly keys: readonly Key[]
+			readonly rows: readonly Row[]
+	  }
+	| {
+			readonly operation: 'insert'
+			readonly table: string
+			readonly keys: readonly Key[]
+			readonly rows: readonly Row[]
+	  }
+	| {
+			readonly operation: 'delete'
+			readonly table: string
+			readonly keys: readonly Key[]
+	  }
+	| {
+			readonly operation: 'clear'
+			readonly table: string
+	  }
+
+/**
+ * Describes one typed table mutation passed to {@link DatabaseInterface.batch}.
+ *
+ * @remarks
+ * Discriminated on `operation` (`'set' | 'add' | 'remove' | 'clear'`), matching the four
+ * mutation verbs of {@link TableInterface}, and narrowed per declared table key `K` of `T`.
+ */
+export type DatabaseOperation<T extends TableMap = TableMap> = {
+	readonly [K in keyof T & string]:
+		| {
+				readonly operation: 'set'
+				readonly table: K
+				readonly rows: ReadonlyArray<RowOf<T[K]>>
+		  }
+		| {
+				readonly operation: 'add'
+				readonly table: K
+				readonly rows: ReadonlyArray<RowOf<T[K]>>
+		  }
+		| {
+				readonly operation: 'remove'
+				readonly table: K
+				readonly keys: readonly Key[]
+		  }
+		| {
+				readonly operation: 'clear'
+				readonly table: K
+		  }
+}[keyof T & string]
+
+/**
  * Declares the storage contract a backend implements: its engine's native operations first,
  * and the core's engine only for the residual its plan returns.
  *
@@ -655,6 +716,18 @@ export interface DriverInterface extends StorageInterface {
 	 * commit or rollback, release, and invalidation of the scoped capability.
 	 */
 	transaction?<R>(scope: (storage: StorageInterface) => Promise<R>): Promise<R>
+	/**
+	 * Executes a pre-validated list of storage mutations atomically in one native transaction.
+	 *
+	 * @param operations - Ordered storage mutations across declared tables
+	 * @param options - Optional cancellation signal
+	 * @returns One list per operation in order: per-key existence booleans for `'delete'` entries
+	 * and an empty list for `'write'`, `'insert'`, and `'clear'` entries
+	 */
+	batch?(
+		operations: readonly StorageOperation[],
+		options?: OperationOptions,
+	): Promise<ReadonlyArray<readonly boolean[]>>
 }
 
 /**
@@ -707,7 +780,7 @@ export interface StorageJournalInterface extends StorageInterface {
 }
 
 /**
- * Names a {@link StorageInterface} member a `StorageRecorder` observes.
+ * Names a {@link StorageInterface} or {@link DriverInterface.batch} member a `StorageRecorder` observes.
  *
  * @example
  * ```ts
@@ -724,6 +797,7 @@ export type StorageMember =
 	| 'keys'
 	| 'scan'
 	| 'clear'
+	| 'batch'
 	| 'plan'
 	| 'records'
 	| 'stream'
@@ -1200,6 +1274,29 @@ export interface DatabaseInterface<
 		options?: OperationOptions,
 	): Promise<R>
 	/**
+	 * Validates all operations synchronously before opening storage and commits them atomically in
+	 * one driver batch or transaction.
+	 *
+	 * @remarks
+	 * Checks `CLOSED`, cancellation (`ABORTED`), unknown tables (`NOT_FOUND`), schema admission
+	 * (`VALIDATION`), synchronous primary-key minting, and intra-operation conflicts before invoking
+	 * the driver, so no non-storage microtask runs while a native transaction (such as IndexedDB's
+	 * `IDBTransaction`) is active. Uses `driver.batch` when available, else `driver.transaction`,
+	 * and refuses with `CONFORMANCE` when a driver offers neither (never falling back to the
+	 * non-atomic before-image journal). An empty list resolves `[]` with no driver call and no
+	 * events. Emits `transaction` before execution and `commit` on success, or `rollback` on
+	 * failure.
+	 *
+	 * @param operations - Ordered mutations across one or more declared tables
+	 * @param options - Optional cancellation signal
+	 * @returns One list per operation in order: per-key existence booleans for `'remove'` entries
+	 * and an empty list for `'set'`, `'add'`, and `'clear'` entries
+	 */
+	batch(
+		operations: ReadonlyArray<DatabaseOperation<T>>,
+		options?: OperationOptions,
+	): Promise<ReadonlyArray<readonly boolean[]>>
+	/**
 	 * Diffs a caller-supplied deployed schema against this database's declared
 	 * schema (its `tables`, as configured) through `planMigration`, applies the
 	 * resulting plan through the driver's optional `migrate` hook, and returns
@@ -1290,6 +1387,19 @@ export interface DatabaseContextInterface extends AdmissionInterface {
 		) => Promise<Result<R, unknown>>,
 		options?: OperationOptions,
 	): Promise<R>
+	/**
+	 * Executes pre-validated storage mutations atomically through `driver.batch` when present, else
+	 * `driver.transaction`, refusing with `CONFORMANCE` when the driver offers neither.
+	 *
+	 * @param operations - Ordered storage mutations across declared tables
+	 * @param options - Optional cancellation signal
+	 * @returns One list per operation in order: per-key existence booleans for `'delete'` entries
+	 * and an empty list for `'write'`, `'insert'`, and `'clear'` entries
+	 */
+	batch(
+		operations: readonly StorageOperation[],
+		options?: OperationOptions,
+	): Promise<ReadonlyArray<readonly boolean[]>>
 	/**
 	 * Applies a caller-supplied deployed schema before the database opens.
 	 *

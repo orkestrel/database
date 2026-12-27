@@ -3206,4 +3206,62 @@ describe('IndexedDBDriver', () => {
 			})
 		})
 	})
+
+	describe('batch', () => {
+		it('commits 7 tables atomically in one transaction and rolls back all 7 on conflict or abort', async () => {
+			const batchName = mintDatabase('database-idb-batch7')
+			await deleteDatabase(batchName)
+			const tables = {
+				t1: { id: stringShape(), v: stringShape() },
+				t2: { id: stringShape(), v: stringShape() },
+				t3: { id: stringShape(), v: stringShape() },
+				t4: { id: stringShape(), v: stringShape() },
+				t5: { id: stringShape(), v: stringShape() },
+				t6: { id: stringShape(), v: stringShape() },
+				t7: { id: stringShape(), v: stringShape() },
+			}
+			const db = createDatabase({ driver: createIndexedDBDriver(batchName), tables })
+			try {
+				await db.table('t7').set({ id: 'taken', v: 'keep' })
+				expect(
+					await db.batch([
+						{ operation: 'set', table: 't1', rows: [{ id: 'k1', v: 'a' }] },
+						{ operation: 'set', table: 't2', rows: [{ id: 'k2', v: 'b' }] },
+						{ operation: 'set', table: 't3', rows: [{ id: 'k3', v: 'c' }] },
+						{ operation: 'set', table: 't4', rows: [{ id: 'k4', v: 'd' }] },
+						{ operation: 'set', table: 't5', rows: [{ id: 'k5', v: 'e' }] },
+						{ operation: 'set', table: 't6', rows: [{ id: 'k6', v: 'f' }] },
+						{ operation: 'remove', table: 't7', keys: ['missing'] },
+					]),
+				).toEqual([[], [], [], [], [], [], [false]])
+				expect(await db.table('t1').get('k1')).toEqual({ id: 'k1', v: 'a' })
+				expect(await db.table('t6').get('k6')).toEqual({ id: 'k6', v: 'f' })
+
+				await expect(
+					db.batch([
+						{ operation: 'clear', table: 't1' },
+						{ operation: 'clear', table: 't2' },
+						{ operation: 'clear', table: 't3' },
+						{ operation: 'clear', table: 't4' },
+						{ operation: 'clear', table: 't5' },
+						{ operation: 'clear', table: 't6' },
+						{ operation: 'add', table: 't7', rows: [{ id: 'taken', v: 'dup' }] },
+					]),
+				).rejects.toMatchObject({ code: 'CONFLICT' })
+				expect(await db.table('t1').get('k1')).toEqual({ id: 'k1', v: 'a' })
+				expect(await db.table('t6').get('k6')).toEqual({ id: 'k6', v: 'f' })
+				expect(await db.table('t7').get('taken')).toEqual({ id: 'taken', v: 'keep' })
+
+				const controller = new AbortController()
+				controller.abort('cancel')
+				await expect(
+					db.batch([{ operation: 'clear', table: 't1' }], { signal: controller.signal }),
+				).rejects.toMatchObject({ code: 'ABORTED' })
+				expect(await db.table('t1').get('k1')).toEqual({ id: 'k1', v: 'a' })
+			} finally {
+				await db.close()
+				await deleteDatabase(batchName)
+			}
+		})
+	})
 })

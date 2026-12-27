@@ -10,6 +10,7 @@ import type {
 	ReadInput,
 	ReadPlan,
 	Row,
+	StorageOperation,
 	TableSchema,
 } from '@src/core'
 import type {
@@ -371,6 +372,87 @@ export class IndexedDBDriver implements DriverInterface {
 			await this.#store(table).clear()
 		} catch (error) {
 			throw this.#wrap(error)
+		}
+	}
+
+	/**
+	 * Executes a pre-validated list of storage mutations atomically inside one multi-store
+	 * `readwrite` IndexedDB transaction.
+	 *
+	 * @param operations - Ordered storage mutations across declared tables
+	 * @param options - Optional abort signal, checked before commit
+	 * @returns One list per operation in order: per-key existence booleans for `'delete'` entries
+	 * and an empty list for `'write'`, `'insert'`, and `'clear'` entries
+	 */
+	async batch(
+		operations: readonly StorageOperation[],
+		options?: OperationOptions,
+	): Promise<ReadonlyArray<readonly boolean[]>> {
+		const signal = options?.signal
+		checkAbort(signal)
+		if (operations.length === 0) return []
+		const prepared = operations.map((op) => {
+			this.#table(op.table)
+			if (op.operation === 'write' || op.operation === 'insert') {
+				return { op, entries: this.#bind(op.table, buildBatch(op.keys, op.rows)) } as const
+			}
+			return { op, entries: undefined } as const
+		})
+		const names = [...new Set(operations.map((op) => op.table))]
+		const cleanup = new AbortController()
+		const abort = new AbortController()
+		const result = Promise.withResolvers<ReadonlyArray<readonly boolean[]>>()
+		try {
+			await this.#require().write(names, async (transaction) => {
+				checkAbort(signal)
+				signal?.addEventListener(
+					'abort',
+					() => {
+						if (!transaction.active) return
+						attempt(() => {
+							transaction.abort()
+							abort.abort()
+						})
+					},
+					{ once: true, signal: cleanup.signal },
+				)
+				checkAbort(signal)
+				const results: Array<readonly boolean[]> = []
+				for (const item of prepared) {
+					const store = transaction.store(item.op.table)
+					if (item.op.operation === 'write') {
+						const entries = item.entries ?? []
+						if (entries.length > 0) {
+							await Promise.all(entries.map(([key, row]) => store.set(row, key)))
+						}
+						results.push([])
+					} else if (item.op.operation === 'insert') {
+						const entries = item.entries ?? []
+						if (entries.length > 0) {
+							await Promise.all(entries.map(([key, row]) => store.add(row, key)))
+						}
+						results.push([])
+					} else if (item.op.operation === 'delete') {
+						if (item.op.keys.length === 0) {
+							results.push([])
+						} else {
+							const existed = await store.has(item.op.keys)
+							await store.remove(item.op.keys)
+							results.push(computeRemoved(item.op.keys, existed))
+						}
+					} else {
+						await store.clear()
+						results.push([])
+					}
+				}
+				result.resolve(results)
+			})
+			return await result.promise
+		} catch (error) {
+			if (abort.signal.aborted) checkAbort(signal)
+			throw this.#wrap(error)
+		} finally {
+			cleanup.abort()
 		}
 	}
 

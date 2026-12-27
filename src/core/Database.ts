@@ -1,19 +1,23 @@
-import type { ContractInterface, Result } from '@orkestrel/contract'
+import type { AuditFault, ContractInterface, Result } from '@orkestrel/contract'
 import type { EmitterInterface } from '@orkestrel/emitter'
 import type {
 	ColumnSchema,
 	DatabaseEventMap,
 	DatabaseInterface,
+	DatabaseOperation,
 	DatabaseOptions,
 	DatabaseContextInterface,
 	DatabaseStatus,
 	DatabaseTransactionInterface,
 	IndexMap,
+	Key,
 	KeyFunction,
 	Migration,
 	OperationOptions,
 	PrimaryMap,
+	Row,
 	RowOf,
+	StorageOperation,
 	TableDefinition,
 	TableInterface,
 	TableMap,
@@ -22,16 +26,31 @@ import type {
 	TransactionScopeInterface,
 } from './types.js'
 import {
+	admitValue,
 	compileSchema,
 	createContract,
 	defaultOption,
+	describeFaults,
+	FAULT_TEXT_LIMIT,
+	isArray,
+	isRecord,
+	isString,
 	objectShape,
 	pickDefined,
 	resolveOptionFields,
 } from '@orkestrel/contract'
 import { DatabaseError } from './errors.js'
-import { collectColumns, deriveOptionError, requireColumns, resolvePrimary } from './helpers.js'
-import { isIndexMap, isPrimaryMap } from './validators.js'
+import {
+	checkAbort,
+	collectColumns,
+	deriveOptionError,
+	extractKey,
+	findIllFormedColumn,
+	matchesIllFormedText,
+	requireColumns,
+	resolvePrimary,
+} from './helpers.js'
+import { isIndexMap, isKey, isPrimaryMap } from './validators.js'
 import { DatabaseContext } from './DatabaseContext.js'
 import { DatabaseTransaction } from './DatabaseTransaction.js'
 import { Table } from './Table.js'
@@ -149,8 +168,171 @@ export class Database<T extends TableMap = TableMap> implements DatabaseInterfac
 		}, options)
 	}
 
+	async batch(
+		operations: ReadonlyArray<DatabaseOperation<T>>,
+		options?: OperationOptions,
+	): Promise<ReadonlyArray<readonly boolean[]>> {
+		checkAbort(options?.signal)
+		if (this.#context.status === 'closed') {
+			throw new DatabaseError('CLOSED', `Database '${this.#context.name}' is closed`, {
+				name: this.#context.name,
+			})
+		}
+		if (!isArray(operations)) {
+			throw new DatabaseError('VALIDATION', 'Batch operations must be an array')
+		}
+		const compiled = operations.map((entry, index) => this.#compile(entry, index))
+		return this.#context.batch(compiled, options)
+	}
+
 	migrate(deployed: readonly TableSchema[], options?: OperationOptions): Promise<Migration> {
 		return this.#context.migrate(deployed, options)
+	}
+
+	#compile(entry: unknown, index: number): StorageOperation {
+		if (!isRecord(entry) || !isString(entry.table)) {
+			throw new DatabaseError(
+				'VALIDATION',
+				`Batch operation at index ${index} must be a record naming a table`,
+				{ index },
+			)
+		}
+		const table = entry.table
+		if (!Object.hasOwn(this.#tables, table)) {
+			throw new DatabaseError('NOT_FOUND', `Unknown table '${table}'`, { table, index })
+		}
+		const operation = entry.operation
+		if (operation === 'clear') return { operation: 'clear', table }
+		if (operation === 'remove') {
+			if (!isArray(entry.keys)) {
+				throw new DatabaseError(
+					'VALIDATION',
+					`Batch 'remove' operation at index ${index} requires a keys array`,
+					{ table, index },
+				)
+			}
+			const primary = resolvePrimary(this.#primary, table)
+			const keys: Key[] = entry.keys.map((key) => {
+				if (!isKey(key)) {
+					throw new DatabaseError(
+						'VALIDATION',
+						`Batch 'remove' operation at index ${index} contains an invalid key`,
+						{ table, index },
+					)
+				}
+				if (matchesIllFormedText(key)) {
+					throw new DatabaseError(
+						'VALIDATION',
+						`Key for column '${primary}' of table '${table}' is ill-formed text: a lone surrogate has no UTF-8 form`,
+						{ table, column: primary, index },
+					)
+				}
+				return key
+			})
+			return { operation: 'delete', table, keys }
+		}
+		if (operation === 'set' || operation === 'add') {
+			if (!isArray(entry.rows)) {
+				throw new DatabaseError(
+					'VALIDATION',
+					`Batch '${operation}' operation at index ${index} requires a rows array`,
+					{ table, index },
+				)
+			}
+			const primary = resolvePrimary(this.#primary, table)
+			const contract = this.#contract(table)
+			const columns = this.#layout(table)
+			const pairs = entry.rows.map((row) =>
+				this.#admitRow(table, primary, contract, columns, row, index),
+			)
+			return {
+				operation: operation === 'set' ? 'write' : 'insert',
+				table,
+				keys: pairs.map(([key]) => key),
+				rows: pairs.map(([, row]) => row),
+			}
+		}
+		throw new DatabaseError(
+			'VALIDATION',
+			`Batch operation at index ${index} uses an unknown operation`,
+			{ table, index },
+		)
+	}
+
+	#admitRow(
+		table: string,
+		primary: string,
+		contract: ContractInterface<RowOf<T[keyof T & string]>>,
+		columns: ReadonlyMap<string, ColumnSchema>,
+		row: unknown,
+		index: number,
+	): readonly [Key, Row] {
+		if (!isRecord(row)) {
+			throw new DatabaseError('VALIDATION', `Row for table '${table}' is not a record`, {
+				table,
+				index,
+			})
+		}
+		const prepared: Row = { ...row }
+		if (prepared[primary] === undefined) {
+			if (this.#generator !== undefined) {
+				try {
+					prepared[primary] = this.#generator()
+				} catch (cause) {
+					throw new DatabaseError(
+						'VALIDATION',
+						`Failed to generate primary column '${primary}' for table '${table}'`,
+						{ table, column: primary, index, cause },
+					)
+				}
+			} else {
+				try {
+					prepared[primary] = crypto.randomUUID()
+				} catch (cause) {
+					throw new DatabaseError(
+						'DRIVER',
+						`Host failed to generate primary column '${primary}' for table '${table}'`,
+						{ table, column: primary, index, cause },
+					)
+				}
+			}
+		}
+		const admission = admitValue(contract, prepared)
+		if (!admission.success || !isRecord(admission.value)) {
+			const faults: readonly AuditFault[] = admission.success ? [] : admission.error.faults
+			const head = `Row failed the '${table}' contract`
+			const limit = Math.max(0, FAULT_TEXT_LIMIT - head.length - 2)
+			const message =
+				faults.length === 0
+					? head
+					: `${head}: ${describeFaults(faults, contract.schema, { limit })}`
+			throw new DatabaseError('VALIDATION', message, { table, index, faults })
+		}
+		const admitted = admission.value
+		const badColumn = findIllFormedColumn(admitted, columns)
+		if (badColumn !== undefined) {
+			throw new DatabaseError(
+				'VALIDATION',
+				`Column '${badColumn}' of table '${table}' holds ill-formed text: a lone surrogate has no UTF-8 form; replace it before writing`,
+				{ table, column: badColumn, index },
+			)
+		}
+		const key = extractKey(admitted, primary)
+		if (key === undefined) {
+			throw new DatabaseError('VALIDATION', `Row has no usable key in column '${primary}'`, {
+				table,
+				column: primary,
+				index,
+			})
+		}
+		if (matchesIllFormedText(key)) {
+			throw new DatabaseError(
+				'VALIDATION',
+				`Key for column '${primary}' of table '${table}' is ill-formed text: a lone surrogate has no UTF-8 form`,
+				{ table, column: primary, index },
+			)
+		}
+		return [key, admitted] as const
 	}
 
 	#contract<K extends keyof T & string>(name: K): ContractInterface<RowOf<T[K]>> {

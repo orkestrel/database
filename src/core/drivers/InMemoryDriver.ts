@@ -5,6 +5,7 @@ import type {
 	MigrationStep,
 	OperationOptions,
 	Row,
+	StorageOperation,
 	TableSchema,
 	VersionedDriverInterface,
 } from '../types.js'
@@ -227,6 +228,71 @@ export class InMemoryDriver implements VersionedDriverInterface {
 		const store = this.#store(table)
 		store.clear()
 		this.#orders.delete(store)
+	}
+
+	/**
+	 * Executes a pre-validated list of storage mutations atomically against cloned store maps and
+	 * publishes the updated maps only after every operation succeeds.
+	 *
+	 * @param operations - Ordered storage mutations across declared tables
+	 * @param options - Optional abort signal, checked before execution
+	 * @returns One list per operation in order: per-key existence booleans for `'delete'` entries
+	 * and an empty list for `'write'`, `'insert'`, and `'clear'` entries
+	 */
+	async batch(
+		operations: readonly StorageOperation[],
+		options?: OperationOptions,
+	): Promise<ReadonlyArray<readonly boolean[]>> {
+		checkAbort(options?.signal)
+		if (operations.length === 0) return []
+		for (const op of operations) {
+			this.#store(op.table)
+			if (op.operation === 'write' || op.operation === 'insert') {
+				buildBatch(op.keys, op.rows)
+			}
+		}
+		const staged = new Map<string, Map<Key, Row>>()
+		const results: Array<readonly boolean[]> = []
+		for (const op of operations) {
+			const existing = staged.get(op.table)
+			const store = existing ?? new Map(this.#store(op.table))
+			if (existing === undefined) staged.set(op.table, store)
+			if (op.operation === 'write') {
+				const entries = this.#own(op.table, buildBatch(op.keys, op.rows))
+				for (const [rawKey, row] of entries) {
+					store.set(Object.is(rawKey, -0) ? 0 : rawKey, row)
+				}
+				results.push([])
+			} else if (op.operation === 'insert') {
+				const entries = this.#own(op.table, buildBatch(op.keys, op.rows))
+				const listed = entries.map(([key]) => (Object.is(key, -0) ? 0 : key))
+				const first = computeFirstIndexes(listed)
+				const taken = listed.find((key, index) => store.has(key) || first.get(key) !== index)
+				if (taken !== undefined) {
+					throw new DatabaseError(
+						'CONFLICT',
+						`Row '${taken}' already exists in table '${op.table}'`,
+						{ table: op.table, key: taken, duplicate: true },
+					)
+				}
+				for (const [rawKey, row] of entries) {
+					store.set(Object.is(rawKey, -0) ? 0 : rawKey, row)
+				}
+				results.push([])
+			} else if (op.operation === 'delete') {
+				const present = op.keys.map((rawKey) => store.has(Object.is(rawKey, -0) ? 0 : rawKey))
+				for (const rawKey of op.keys) store.delete(Object.is(rawKey, -0) ? 0 : rawKey)
+				results.push(computeRemoved(op.keys, present))
+			} else {
+				store.clear()
+				results.push([])
+			}
+		}
+		for (const [name, store] of staged) {
+			this.#tables.set(name, store)
+			this.#orders.delete(store)
+		}
+		return results
 	}
 
 	/**

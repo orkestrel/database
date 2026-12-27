@@ -1843,3 +1843,36 @@ describe('JSONDriver — ill-formed text', () => {
 		}
 	})
 })
+
+describe('JSONDriver — batch fallback', () => {
+	it('commits atomically and rolls back all tables on CONFLICT through transaction fallback', async () => {
+		const file = tempDatabasePath()
+		const db = createDatabase({
+			driver: createJSONDriver(file.path),
+			tables: {
+				users: { id: stringShape(), name: stringShape() },
+				posts: { slug: stringShape(), title: stringShape() },
+			},
+			primary: { posts: 'slug' },
+		})
+		try {
+			expect(
+				await db.batch([
+					{ operation: 'set', table: 'users', rows: [{ id: 'u1', name: 'Ada' }] },
+					{ operation: 'add', table: 'posts', rows: [{ slug: 'intro', title: 'Hello' }] },
+				]),
+			).toEqual([[], []])
+			await expect(
+				db.batch([
+					{ operation: 'clear', table: 'posts' },
+					{ operation: 'add', table: 'users', rows: [{ id: 'u1', name: 'Dup' }] },
+				]),
+			).rejects.toMatchObject({ code: 'CONFLICT' })
+			expect(await db.table('posts').get('intro')).toEqual({ slug: 'intro', title: 'Hello' })
+			expect(await db.table('users').get('u1')).toEqual({ id: 'u1', name: 'Ada' })
+		} finally {
+			await db.close()
+			file.cleanup()
+		}
+	})
+})

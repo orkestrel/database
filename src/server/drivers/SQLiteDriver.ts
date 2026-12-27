@@ -9,6 +9,7 @@ import type {
 	ReadInput,
 	ReadPlan,
 	Row,
+	StorageOperation,
 	TableSchema,
 	StorageInterface,
 } from '@src/core'
@@ -436,6 +437,88 @@ export class SQLiteDriver implements SQLiteDriverInterface {
 		} finally {
 			this.#transactions.delete(token)
 		}
+	}
+
+	/**
+	 * Executes a pre-validated list of storage mutations atomically inside one `BEGIN IMMEDIATE`
+	 * SQLite transaction.
+	 *
+	 * @param operations - Ordered storage mutations across declared tables
+	 * @param options - Optional abort signal, checked before execution
+	 * @returns One list per operation in order: per-key existence booleans for `'delete'` entries
+	 * and an empty list for `'write'`, `'insert'`, and `'clear'` entries
+	 */
+	async batch(
+		operations: readonly StorageOperation[],
+		options?: OperationOptions,
+	): Promise<ReadonlyArray<readonly boolean[]>> {
+		this.#root()
+		checkAbort(options?.signal)
+		if (operations.length === 0) return []
+		const prepared = operations.map((op) => {
+			const schema = this.#table(op.table)
+			if (op.operation === 'write' || op.operation === 'insert') {
+				return { op, schema, entries: buildBatch(op.keys, op.rows) } as const
+			}
+			return { op, schema, entries: undefined } as const
+		})
+		const connection = this.#require()
+		return this.#guard(() => {
+			const results: Array<readonly boolean[]> = []
+			this.#transact(connection.database, () => {
+				for (const item of prepared) {
+					checkAbort(options?.signal)
+					const { op, schema } = item
+					if (op.operation === 'write' || op.operation === 'insert') {
+						const entries = item.entries ?? []
+						if (entries.length > 0) {
+							const names = schema.columns.map((column) => column.name)
+							const statement = connection.prepare(
+								compileInsertSQL(schema, op.operation === 'write'),
+							)
+							for (const [key, row] of entries) {
+								const encoded = encodeRow(bindRowKey(row, schema.primary, key), schema)
+								statement.execute(extractValues(encoded, names, op.table))
+							}
+						}
+						results.push([])
+					} else if (op.operation === 'delete') {
+						if (op.keys.length === 0) {
+							results.push([])
+						} else {
+							const { sql, parameters } = compileListSQL(
+								'DELETE FROM ' +
+									quoteIdentifier(op.table) +
+									' WHERE ' +
+									quoteIdentifier(schema.primary) +
+									' IN ',
+								' RETURNING ' + quoteIdentifier(schema.primary),
+								op.keys,
+								false,
+								this.#primary(schema),
+							)
+							const deleted = new Set(
+								connection
+									.prepare(sql)
+									.all(parameters)
+									.map((row) => row[schema.primary]),
+							)
+							const encoded = op.keys.map((key) => this.#key(key, schema))
+							results.push(
+								computeRemoved(
+									encoded,
+									encoded.map((key) => deleted.has(key)),
+								),
+							)
+						}
+					} else {
+						connection.prepare('DELETE FROM ' + quoteIdentifier(op.table)).execute()
+						results.push([])
+					}
+				}
+			})
+			return results
+		})
 	}
 
 	/**

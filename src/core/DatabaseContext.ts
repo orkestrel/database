@@ -11,6 +11,7 @@ import type {
 	MigrationInput,
 	OperationOptions,
 	StorageInterface,
+	StorageOperation,
 	TableSchema,
 	TransactionScopeInterface,
 } from './types.js'
@@ -282,6 +283,95 @@ export class DatabaseContext implements DatabaseContextInterface {
 			}
 			this.#emitter.emit('rollback', outcome.error)
 			throw outcome.error
+		} finally {
+			this.#transactions.delete(lifetime)
+		}
+	}
+
+	async batch(
+		operations: readonly StorageOperation[],
+		options?: OperationOptions,
+	): Promise<ReadonlyArray<readonly boolean[]>> {
+		checkAbort(options?.signal)
+		this.#admit()
+		if (operations.length === 0) return []
+		if (this.#driver.batch === undefined && this.#driver.transaction === undefined) {
+			throw new DatabaseError(
+				'CONFORMANCE',
+				`Database '${this.#name}' driver supports neither batch nor transaction`,
+				{ name: this.#name },
+			)
+		}
+		const lifetime: TransactionScopeInterface = new TransactionScope()
+		this.#transactions.add(lifetime)
+		try {
+			await this.#drain()
+			checkAbort(options?.signal)
+			await this.connect()
+			checkAbort(options?.signal)
+			if (this.#driver.batch !== undefined) {
+				this.#emitter.emit('transaction')
+				try {
+					const results = await this.#driver.batch(operations, options)
+					this.#emitter.emit('commit')
+					return results
+				} catch (error) {
+					this.#emitter.emit('rollback', error)
+					throw error
+				}
+			}
+			if (this.#driver.transaction === undefined) {
+				throw new DatabaseError(
+					'CONFORMANCE',
+					`Database '${this.#name}' driver supports neither batch nor transaction`,
+					{ name: this.#name },
+				)
+			}
+			const rejection = new AbortController()
+			try {
+				const value = await this.#driver.transaction<ReadonlyArray<readonly boolean[]>>(
+					async (storage) => {
+						this.#emitter.emit('transaction')
+						try {
+							const results: Array<readonly boolean[]> = []
+							for (const op of operations) {
+								checkAbort(options?.signal)
+								if (op.operation === 'write') {
+									if (op.keys.length > 0) await storage.write(op.table, op.keys, op.rows, options)
+									results.push([])
+								} else if (op.operation === 'insert') {
+									if (op.keys.length > 0) await storage.insert(op.table, op.keys, op.rows, options)
+									results.push([])
+								} else if (op.operation === 'delete') {
+									results.push(
+										op.keys.length > 0 ? await storage.delete(op.table, op.keys, options) : [],
+									)
+								} else {
+									await storage.clear(op.table)
+									results.push([])
+								}
+							}
+							return results
+						} catch (error) {
+							rejection.abort(error)
+							throw rejection.signal
+						}
+					},
+				)
+				this.#emitter.emit('commit')
+				return value
+			} catch (error) {
+				const failure: unknown = rejection.signal.reason
+				if (rejection.signal.aborted) {
+					if (Object.is(error, rejection.signal)) {
+						this.#emitter.emit('rollback', failure)
+						throw failure
+					}
+					throw this.#rollbackError(failure, error)
+				}
+				this.#emitter.emit('rollback', error)
+				throw error
+			}
 		} finally {
 			this.#transactions.delete(lifetime)
 		}

@@ -1642,3 +1642,160 @@ describe('function nested in a json column', () => {
 		expect(await jobs.keys()).toEqual([])
 	})
 })
+
+describe('batch()', () => {
+	it('commits multi-table set, add, remove, and clear atomically and emits transaction then commit', async () => {
+		const recorder = new StorageRecorder(createInMemoryDriver())
+		const db = createDatabase({
+			driver: recorder.driver,
+			tables: {
+				users: { id: optionalShape(stringShape()), name: stringShape(), age: integerShape() },
+				logs: { id: stringShape(), text: stringShape() },
+			},
+			generator: () => 'gen-1',
+		})
+		const events = createRecorders<DatabaseEventMap, DatabaseEvent>(db.emitter, DATABASE_EVENTS)
+		await db.table('logs').set({ id: 'old', text: 'stale' })
+		await db.table('users').set({ id: 'drop', name: 'Drop', age: 20 })
+		const { value, calls } = await recorder.measure(() =>
+			db.batch([
+				{ operation: 'set', table: 'users', rows: [{ name: 'Ada', age: 36 }] },
+				{ operation: 'add', table: 'users', rows: [{ id: 'u2', name: 'Bo', age: 41 }] },
+				{ operation: 'remove', table: 'users', keys: ['drop', 'missing', 'drop'] },
+				{ operation: 'clear', table: 'logs' },
+				{ operation: 'add', table: 'logs', rows: [{ id: 'l1', text: 'fresh' }] },
+			]),
+		)
+		expect(value).toEqual([[], [], [true, false, false], [], []])
+		expect(await db.table('users').keys()).toEqual(['gen-1', 'u2'])
+		expect(await db.table('logs').keys()).toEqual(['l1'])
+		expect(calls).toEqual([{ member: 'batch', keys: 6, rows: 0, scoped: false }])
+		expect([events.transaction.count, events.commit.count, events.rollback.count]).toEqual([
+			1, 1, 0,
+		])
+	})
+
+	it('returns [] with zero calls and zero events for an empty list', async () => {
+		const recorder = new StorageRecorder(createInMemoryDriver())
+		const db = createDatabase({
+			driver: recorder.driver,
+			tables: { users: { id: stringShape(), name: stringShape() } },
+		})
+		const events = createRecorders<DatabaseEventMap, DatabaseEvent>(db.emitter, DATABASE_EVENTS)
+		const { value, calls } = await recorder.measure(() => db.batch([]))
+		expect(value).toEqual([])
+		expect(calls).toEqual([])
+		expect(events.transaction.count).toBe(0)
+	})
+
+	it('validates schema, unknown tables, lone surrogates, CLOSED, and ABORTED before touching the driver', async () => {
+		const recorder = new StorageRecorder(createInMemoryDriver())
+		const db = createDatabase({
+			driver: recorder.driver,
+			tables: { users: { id: stringShape(), name: stringShape() } },
+		})
+		const badRow = await recorder
+			.measure(() =>
+				db.batch([{ operation: 'set', table: 'users', rows: [{ id: 'u1', name: '\ud800' }] }]),
+			)
+			.catch((error: unknown) => error)
+		expect(badRow).toMatchObject({ code: 'VALIDATION', context: { table: 'users', index: 0 } })
+		const controller = new AbortController()
+		controller.abort('stop')
+		await expect(
+			db.batch([{ operation: 'clear', table: 'users' }], { signal: controller.signal }),
+		).rejects.toMatchObject({ code: 'ABORTED' })
+		const badTable = await captureFailure(async () =>
+			Reflect.apply(db.batch, db, [[{ operation: 'clear', table: 'unknown' }]]),
+		)
+		expect(badTable).toMatchObject({ code: 'NOT_FOUND', context: { table: 'unknown', index: 0 } })
+		expect(recorder.calls).toEqual([])
+		await db.close()
+		await expect(db.batch([{ operation: 'clear', table: 'users' }])).rejects.toMatchObject({
+			code: 'CLOSED',
+		})
+	})
+
+	it('rolls back every earlier table change on mid-batch CONFLICT and emits rollback', async () => {
+		const db = createDatabase({
+			driver: createInMemoryDriver(),
+			tables: {
+				users: { id: stringShape(), name: stringShape() },
+				logs: { id: stringShape(), text: stringShape() },
+			},
+		})
+		await db.table('users').set({ id: 'u1', name: 'Ada' })
+		await db.table('logs').set({ id: 'keep', text: 'original' })
+		const events = createRecorders<DatabaseEventMap, DatabaseEvent>(db.emitter, DATABASE_EVENTS)
+		await expect(
+			db.batch([
+				{ operation: 'clear', table: 'logs' },
+				{ operation: 'add', table: 'users', rows: [{ id: 'u2', name: 'New' }] },
+				{ operation: 'add', table: 'users', rows: [{ id: 'u1', name: 'Dup' }] },
+			]),
+		).rejects.toMatchObject({ code: 'CONFLICT' })
+		expect(await db.table('logs').get('keep')).toEqual({ id: 'keep', text: 'original' })
+		expect(await db.table('users').keys()).toEqual(['u1'])
+		expect([events.transaction.count, events.commit.count, events.rollback.count]).toEqual([
+			1, 0, 1,
+		])
+	})
+
+	it('falls back to driver.transaction and refuses CONFORMANCE when driver has neither batch nor transaction', async () => {
+		const inner = createInMemoryDriver()
+		const txDriver = createInMemoryAdapter(inner, {
+			transaction: async <R>(scope: (storage: typeof inner) => Promise<R>): Promise<R> => {
+				const journal = new StorageJournal(inner)
+				try {
+					return await scope(
+						Object.assign({}, inner, {
+							read: journal.read.bind(journal),
+							write: journal.write.bind(journal),
+							insert: journal.insert.bind(journal),
+							delete: journal.delete.bind(journal),
+							keys: journal.keys.bind(journal),
+							scan: journal.scan.bind(journal),
+							clear: journal.clear.bind(journal),
+						}),
+					)
+				} catch (error) {
+					await journal.restore()
+					throw error
+				}
+			},
+		})
+		const txDb = createDatabase({
+			driver: txDriver,
+			tables: {
+				users: { id: stringShape(), name: stringShape() },
+				logs: { id: stringShape(), text: stringShape() },
+			},
+		})
+		expect(
+			await txDb.batch([
+				{ operation: 'set', table: 'users', rows: [{ id: 'u1', name: 'Ada' }] },
+				{ operation: 'remove', table: 'users', keys: ['missing', 'u1'] },
+			]),
+		).toEqual([[], [false, true]])
+		expect(await txDb.table('users').keys()).toEqual([])
+
+		const bareDriver = {
+			open: inner.open.bind(inner),
+			close: inner.close.bind(inner),
+			read: inner.read.bind(inner),
+			write: inner.write.bind(inner),
+			insert: inner.insert.bind(inner),
+			delete: inner.delete.bind(inner),
+			keys: inner.keys.bind(inner),
+			scan: inner.scan.bind(inner),
+			clear: inner.clear.bind(inner),
+		}
+		const bareDb = createDatabase({
+			driver: bareDriver,
+			tables: { users: { id: stringShape(), name: stringShape() } },
+		})
+		await expect(bareDb.batch([{ operation: 'clear', table: 'users' }])).rejects.toMatchObject({
+			code: 'CONFORMANCE',
+		})
+	})
+})

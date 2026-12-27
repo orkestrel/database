@@ -2,6 +2,7 @@ import type { FieldPath } from '@orkestrel/contract'
 import type {
 	AggregateOperation,
 	DriverInterface,
+	OperationOptions,
 	QueryInput,
 	ReadInput,
 	ReadPlan,
@@ -9,6 +10,7 @@ import type {
 	StorageCall,
 	StorageInterface,
 	StorageMember,
+	StorageOperation,
 	StorageRecorderInterface,
 	StorageResult,
 } from './types.js'
@@ -101,13 +103,33 @@ export class StorageRecorder implements StorageRecorderInterface {
 			open: source.open.bind(source),
 			close: source.close.bind(source),
 		}
-		if (source.transaction === undefined) return base
-		const transaction = source.transaction.bind(source)
+		const batch = source.batch?.bind(source)
+		const transaction = source.transaction?.bind(source)
 		return {
 			...base,
-			transaction: <R>(scope: (storage: StorageInterface) => Promise<R>): Promise<R> =>
-				transaction((storage) => scope(this.#wrap(storage, true))),
+			...(batch === undefined ? {} : { batch: this.#batch.bind(this, batch) }),
+			...(transaction === undefined ? {} : { transaction: this.#buildTransaction(transaction) }),
 		}
+	}
+
+	#batch(
+		batch: NonNullable<DriverInterface['batch']>,
+		operations: readonly StorageOperation[],
+		options?: OperationOptions,
+	): Promise<ReadonlyArray<readonly boolean[]>> {
+		const keys = operations.reduce(
+			(total, op) => total + (op.operation === 'clear' ? 0 : op.keys.length),
+			0,
+		)
+		this.#record('batch', keys, false, new StreamPage(0))
+		return batch(operations, options)
+	}
+
+	#buildTransaction(
+		transaction: NonNullable<DriverInterface['transaction']>,
+	): NonNullable<DriverInterface['transaction']> {
+		return <R>(scope: (storage: StorageInterface) => Promise<R>): Promise<R> =>
+			transaction((storage) => scope(this.#wrap(storage, true)))
 	}
 
 	#wrap(storage: StorageInterface, scoped: boolean): StorageInterface {
