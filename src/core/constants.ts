@@ -19,6 +19,22 @@ import type {
 export const DEFAULT_PRIMARY = 'id'
 
 /**
+ * Supplies the default relative accuracy (`0.01`) for {@link QuantileSketch}.
+ */
+export const DEFAULT_QUANTILE_ACCURACY = 0.01
+
+/**
+ * Supplies the default per-store bin cap (`960`) for {@link QuantileSketch}, keeping each
+ * `Uint32Array` store under 4 KB while spanning more than eight orders of magnitude at `0.01`.
+ */
+export const DEFAULT_QUANTILE_BINS = 960
+
+/**
+ * Supplies the default monitored key capacity (`64`) for {@link FrequencySketch}.
+ */
+export const DEFAULT_FREQUENCY_CAPACITY = 64
+
+/**
  * Sets the longest `LIKE` / `GLOB` pattern the wildcard matcher accepts, 1024 characters, before
  * rejecting it.
  *

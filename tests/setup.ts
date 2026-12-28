@@ -2584,3 +2584,52 @@ export async function seedConformanceUsers(driver: DriverInterface): Promise<voi
 		if (key !== undefined) await driver.write('users', key, row)
 	}
 }
+
+/** Builds a deterministic log-uniform numeric stream spanning `[0.05, 50_000]` for sketch proofs. */
+export function buildLogStream(count: number): readonly number[] {
+	const state = { seed: 20261228 }
+	const minLog = Math.log(0.05)
+	const maxLog = Math.log(50_000)
+	const span = maxLog - minLog
+	return Array.from({ length: count }, () => {
+		state.seed = (Math.imul(state.seed, 1664525) + 1013904223) >>> 0
+		const u1 = ((state.seed + 1) >>> 0) / 4_294_967_297
+		return Math.exp(minLog + u1 * span)
+	})
+}
+
+/** Computes the exact empirical quantile at `q` from a sorted numeric array. */
+export function exactQuantile(sorted: readonly number[], q: number): number {
+	const idx = Math.min(sorted.length - 1, Math.floor(q * (sorted.length - 1)))
+	return sorted[idx] ?? 0
+}
+
+/** Builds a deterministic Zipfian key stream over `domain` keys with shape `exponent`. */
+export function buildZipfStream(
+	count: number,
+	domain: number,
+	exponent: number,
+): readonly string[] {
+	const cdf: number[] = []
+	const weights = Array.from({ length: domain }, (_, i) => 1 / Math.pow(i + 1, exponent))
+	const total = weights.reduce((acc, value) => acc + value, 0)
+	const run = { sum: 0 }
+	for (let i = 0; i < domain; i += 1) {
+		run.sum += (weights[i] ?? 0) / total
+		cdf.push(run.sum)
+	}
+	const prng = { state: 13379 }
+	return Array.from({ length: count }, () => {
+		prng.state = (Math.imul(prng.state, 1664525) + 1013904223) >>> 0
+		const u = ((prng.state + 1) >>> 0) / 4_294_967_297
+		const idx = cdf.findIndex((edge) => u <= edge)
+		return `k-${idx < 0 ? domain - 1 : idx}`
+	})
+}
+
+/** Tallies exact per-key counts across a string stream. */
+export function tallyKeys(keys: readonly string[]): ReadonlyMap<string, number> {
+	const counts = new Map<string, number>()
+	for (const key of keys) counts.set(key, (counts.get(key) ?? 0) + 1)
+	return counts
+}

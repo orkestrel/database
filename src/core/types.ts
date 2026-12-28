@@ -1785,3 +1785,158 @@ export interface CursorOptions<T = Row> {
 	readonly track: <R>(operation: () => Promise<R>) => Promise<R>
 	readonly initial?: boolean
 }
+
+// === Sketches
+
+/**
+ * Configures a bounded-memory DDSketch quantile estimator.
+ *
+ * @remarks
+ * `relativeAccuracy` sets the worst-case relative error `alpha` in `(0, 1)` (default `0.01`).
+ * `bins` caps each signed logarithmic store so memory stays bounded under arbitrary ranges
+ * (default `960`).
+ */
+export interface QuantileSketchOptions {
+	readonly relativeAccuracy?: number
+	readonly bins?: number
+}
+
+/**
+ * Captures the portable state of a {@link QuantileSketchInterface} for associative merges.
+ *
+ * @remarks
+ * Stores signed logarithmic bin counts beside the zero bucket and exact observed extrema.
+ * Each array carries contiguous bin counts starting at its paired offset index.
+ */
+export interface QuantileSketchSnapshot {
+	readonly relativeAccuracy: number
+	readonly bins: number
+	readonly count: number
+	readonly zero: number
+	readonly min: number | undefined
+	readonly max: number | undefined
+	readonly positiveOffset: number
+	readonly positive: readonly number[]
+	readonly negativeOffset: number
+	readonly negative: readonly number[]
+}
+
+/**
+ * Estimates streaming quantiles with guaranteed relative accuracy over bounded memory.
+ *
+ * @remarks
+ * Implements DDSketch with split positive and negative logarithmic stores, a zero bucket,
+ * lowest-rank bin collapse at `bins`, and associative merges across compatible sketches.
+ *
+ * @example
+ * ```ts
+ * import type { QuantileSketchInterface } from '@orkestrel/database'
+ *
+ * declare const sketch: QuantileSketchInterface
+ * sketch.add(42)
+ * sketch.quantile(0.95)
+ * ```
+ */
+export interface QuantileSketchInterface {
+	readonly count: number
+	readonly min: number | undefined
+	readonly max: number | undefined
+	readonly bytes: number
+	/**
+	 * Records one finite numeric observation into the sketch.
+	 *
+	 * @param value - Finite number to record
+	 */
+	add(value: number): void
+	/**
+	 * Estimates the value at quantile `q` in `[0, 1]`, or `undefined` when empty.
+	 *
+	 * @param q - Target quantile fraction in `[0, 1]`
+	 * @returns Estimated quantile value clamped to `[min, max]`, or `undefined` when empty
+	 */
+	quantile(q: number): number | undefined
+	/**
+	 * Folds all observations from `other` into this sketch associatively.
+	 *
+	 * @param other - Compatible quantile sketch to merge
+	 */
+	merge(other: QuantileSketchInterface): void
+	/**
+	 * Clears every bin, bucket, count, and extremum in this sketch.
+	 */
+	clear(): void
+	/**
+	 * Returns an immutable portable snapshot of this sketch's stores and extrema.
+	 *
+	 * @returns Snapshot compatible with `merge`
+	 */
+	snapshot(): QuantileSketchSnapshot
+}
+
+/**
+ * Configures a bounded-capacity heavy-hitter frequency sketch.
+ *
+ * @remarks
+ * `capacity` sets the maximum number of monitored keys `k` (default `64`).
+ */
+export interface FrequencySketchOptions {
+	readonly capacity?: number
+}
+
+/**
+ * Describes one monitored key inside a {@link FrequencySketchInterface}.
+ *
+ * @remarks
+ * Guarantees `count - error <= trueCount <= count` for every observed key in the stream.
+ */
+export interface FrequencyEntry {
+	readonly key: string
+	readonly count: number
+	readonly error: number
+}
+
+/**
+ * Tracks approximate top-k heavy hitters in bounded memory with exact additive error bounds.
+ *
+ * @remarks
+ * Implements the Metwally et al. fixed-capacity counter replacement algorithm with deterministic
+ * tie-breaking and associative merges, guaranteeing `count - error <= trueCount <= count`.
+ *
+ * @example
+ * ```ts
+ * import type { FrequencySketchInterface } from '@orkestrel/database'
+ *
+ * declare const sketch: FrequencySketchInterface
+ * sketch.add('alpha')
+ * sketch.top(5)
+ * ```
+ */
+export interface FrequencySketchInterface {
+	readonly capacity: number
+	readonly count: number
+	readonly size: number
+	/**
+	 * Records `weight` occurrences (default `1`) of `key`.
+	 *
+	 * @param key - Stream key to tally
+	 * @param weight - Positive finite count increment (default `1`)
+	 */
+	add(key: string, weight?: number): void
+	/**
+	 * Returns up to `limit` monitored entries ordered by descending `count`.
+	 *
+	 * @param limit - Maximum entries to return (defaults to all monitored entries)
+	 * @returns Frozen frequency entries sorted deterministically
+	 */
+	top(limit?: number): readonly FrequencyEntry[]
+	/**
+	 * Merges another frequency sketch into this sketch while preserving error bounds.
+	 *
+	 * @param other - Frequency sketch whose counters merge into this instance
+	 */
+	merge(other: FrequencySketchInterface): void
+	/**
+	 * Clears every monitored entry and resets `count` to zero.
+	 */
+	clear(): void
+}

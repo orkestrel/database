@@ -1,6 +1,17 @@
-import type { DatabaseInterface, DatabaseOptions, DriverInterface, TableMap } from './types.js'
+import type {
+	DatabaseInterface,
+	DatabaseOptions,
+	DriverInterface,
+	FrequencySketchInterface,
+	FrequencySketchOptions,
+	QuantileSketchInterface,
+	QuantileSketchOptions,
+	TableMap,
+} from './types.js'
 import { Database } from './Database.js'
 import { InMemoryDriver } from './drivers/InMemoryDriver.js'
+import { FrequencySketch } from './FrequencySketch.js'
+import { QuantileSketch } from './QuantileSketch.js'
 
 /**
  * Creates a database over a driver and a declared `tables` schema.
@@ -59,4 +70,42 @@ export function createDatabase<const T extends TableMap>(
  */
 export function createInMemoryDriver(): DriverInterface {
 	return new InMemoryDriver()
+}
+
+/**
+ * Creates a bounded-memory DDSketch quantile estimator.
+ *
+ * @param options - Optional `relativeAccuracy` (default `0.01`) and per-store `bins` cap (default `960`)
+ * @returns A fresh {@link QuantileSketchInterface}
+ *
+ * @example
+ * ```ts
+ * import { createQuantileSketch } from '@orkestrel/database'
+ *
+ * const sketch = createQuantileSketch({ relativeAccuracy: 0.01 })
+ * sketch.add(42)
+ * sketch.quantile(0.95)
+ * ```
+ */
+export function createQuantileSketch(options?: QuantileSketchOptions): QuantileSketchInterface {
+	return new QuantileSketch(options)
+}
+
+/**
+ * Creates a bounded-capacity heavy-hitter frequency sketch with guaranteed error bounds.
+ *
+ * @param options - Optional monitored key `capacity` (default `64`)
+ * @returns A fresh {@link FrequencySketchInterface}
+ *
+ * @example
+ * ```ts
+ * import { createFrequencySketch } from '@orkestrel/database'
+ *
+ * const sketch = createFrequencySketch({ capacity: 64 })
+ * sketch.add('alpha')
+ * sketch.top(5)
+ * ```
+ */
+export function createFrequencySketch(options?: FrequencySketchOptions): FrequencySketchInterface {
+	return new FrequencySketch(options)
 }
