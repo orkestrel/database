@@ -35,6 +35,21 @@ export const DEFAULT_QUANTILE_BINS = 960
 export const DEFAULT_FREQUENCY_CAPACITY = 64
 
 /**
+ * Supplies the default register exponent (`12`, `4,096` byte registers) for {@link CardinalitySketch}.
+ */
+export const DEFAULT_CARDINALITY_PRECISION = 12
+
+/**
+ * Supplies the minimum supported register exponent (`4`, `16` registers) for {@link CardinalitySketch}.
+ */
+export const MIN_CARDINALITY_PRECISION = 4
+
+/**
+ * Supplies the maximum supported register exponent (`16`, `65,536` registers) for {@link CardinalitySketch}.
+ */
+export const MAX_CARDINALITY_PRECISION = 16
+
+/**
  * Sets the longest `LIKE` / `GLOB` pattern the wildcard matcher accepts, 1024 characters, before
  * rejecting it.
  *

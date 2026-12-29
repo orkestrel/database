@@ -1,5 +1,6 @@
 import type { AuditFault, ContractShape, OptionFault } from '@orkestrel/contract'
 import type {
+	CardinalitySketchSnapshot,
 	ColumnMap,
 	ColumnSchema,
 	ColumnStorage,
@@ -1771,4 +1772,89 @@ export function buildFailureFinding(check: string, error: unknown): ConformanceF
 export async function captureFailure(operation: () => Promise<unknown>): Promise<unknown> {
 	const outcome = await settle(operation)
 	return outcome.success ? undefined : outcome.error
+}
+
+/**
+ * Returns the HyperLogLog bias-correction constant `alpha_m` for register count `m = 2^precision`.
+ */
+export function computeCardinalityAlpha(registerCount: number): number {
+	if (registerCount === 16) return 0.673
+	if (registerCount === 32) return 0.697
+	if (registerCount === 64) return 0.709
+	return 0.7213 / (1 + 1.079 / registerCount)
+}
+
+/**
+ * Computes a deterministic 64-bit hash pair `(hi, lo)` of unsigned 32-bit integers over UTF-8 bytes
+ * with Murmur3-32 style avalanche and zero heap allocation.
+ */
+export function hashCardinalityValue(
+	value: string,
+	encoder: TextEncoder,
+): readonly [hi: number, lo: number] {
+	const bytes = encoder.encode(value)
+	let rawH1 = 0x9e3779b1
+	let rawH2 = 0x85ebca77
+	for (let index = 0; index < bytes.length; index += 1) {
+		const byte = bytes[index] ?? 0
+		rawH1 ^= byte
+		rawH1 = Math.imul(rawH1, 0x01000193)
+		rawH1 = (rawH1 << 13) | (rawH1 >>> 19)
+		rawH2 ^= (byte + index) & 0xff
+		rawH2 = Math.imul(rawH2, 0xc2b2ae35)
+		rawH2 = (rawH2 << 15) | (rawH2 >>> 17)
+	}
+	const h1a = rawH1 ^ bytes.length
+	const h1b = Math.imul(h1a ^ (h1a >>> 16), 0x85ebca6b)
+	const h1c = Math.imul(h1b ^ (h1b >>> 13), 0xc2b2ae35)
+	const h1 = h1c ^ (h1c >>> 16)
+	const h2a = rawH2 ^ bytes.length
+	const h2b = Math.imul(h2a ^ (h2a >>> 16), 0x7feb352d)
+	const h2c = Math.imul(h2b ^ (h2b >>> 15), 0x846ca68b)
+	const h2 = h2c ^ (h2c >>> 16)
+	const mixedHi = (h1 ^ Math.imul(h2, 0x9e3779b9)) >>> 0
+	const mixedLo = (h2 ^ Math.imul(h1, 0x85ebca6b)) >>> 0
+	return [mixedHi, mixedLo]
+}
+
+/**
+ * Validates that a candidate object is a well-formed {@link CardinalitySketchSnapshot}.
+ */
+export function isCardinalitySketchSnapshot(value: unknown): value is CardinalitySketchSnapshot {
+	if (!isRecord(value)) return false
+	const precision = value.precision
+	const count = value.count
+	const registers = value.registers
+	if (
+		typeof precision !== 'number' ||
+		!Number.isSafeInteger(precision) ||
+		Object.is(precision, -0) ||
+		precision < 4 ||
+		precision > 16
+	) {
+		return false
+	}
+	if (
+		typeof count !== 'number' ||
+		!Number.isSafeInteger(count) ||
+		Object.is(count, -0) ||
+		count < 0
+	) {
+		return false
+	}
+	if (!isArray(registers) || registers.length !== 2 ** precision) return false
+	const maxRank = 65 - precision
+	for (let index = 0; index < registers.length; index += 1) {
+		const rank = registers[index]
+		if (
+			typeof rank !== 'number' ||
+			!Number.isSafeInteger(rank) ||
+			Object.is(rank, -0) ||
+			rank < 0 ||
+			rank > maxRank
+		) {
+			return false
+		}
+	}
+	return true
 }

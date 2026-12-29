@@ -1940,3 +1940,80 @@ export interface FrequencySketchInterface {
 	 */
 	clear(): void
 }
+
+/**
+ * Configures a HyperLogLog distinct-cardinality sketch.
+ *
+ * @remarks
+ * `precision` sets the register exponent `p` in `[4, 16]` (`m = 2^p` byte registers;
+ * default `12` = `4,096 B`, theoretical standard error `1.04 / sqrt(m) ≈ 1.625%`).
+ * `snapshot` optionally hydrates a fresh sketch from a portable {@link CardinalitySketchSnapshot}.
+ */
+export interface CardinalitySketchOptions {
+	readonly precision?: number
+	readonly snapshot?: CardinalitySketchSnapshot
+}
+
+/**
+ * Captures the portable state of a {@link CardinalitySketchInterface} for persistence and merges.
+ *
+ * @remarks
+ * Matches {@link QuantileSketchSnapshot} by storing an immutable, JSON-portable
+ * `readonly number[]` of length `2^precision` holding maximum leading-zero ranks (`0..(65 - precision)`).
+ */
+export interface CardinalitySketchSnapshot {
+	readonly precision: number
+	readonly count: number
+	readonly registers: readonly number[]
+}
+
+/**
+ * Estimates streaming distinct cardinality in bounded memory using HyperLogLog.
+ *
+ * @remarks
+ * Uses a `Uint8Array` of `2^precision` registers with a deterministic 64-bit mixing hash,
+ * small-range LinearCounting, large-range correction, and associative element-wise max merges
+ * across sketches sharing the same `precision`.
+ *
+ * @example
+ * ```ts
+ * import type { CardinalitySketchInterface } from '@orkestrel/database'
+ *
+ * declare const sketch: CardinalitySketchInterface
+ * sketch.add('row-1')
+ * sketch.estimate()
+ * ```
+ */
+export interface CardinalitySketchInterface {
+	readonly precision: number
+	readonly count: number
+	readonly bytes: number
+	/**
+	 * Records one string observation into the HyperLogLog register table.
+	 *
+	 * @param value - String value to hash and record
+	 */
+	add(value: string): void
+	/**
+	 * Estimates the number of distinct values observed so far.
+	 *
+	 * @returns Estimated distinct count (`0` when empty)
+	 */
+	estimate(): number
+	/**
+	 * Folds all registers and observation counts from `other` into this sketch associatively.
+	 *
+	 * @param other - Compatible cardinality sketch sharing the same `precision`
+	 */
+	merge(other: CardinalitySketchInterface): void
+	/**
+	 * Clears every register and resets `count` to zero.
+	 */
+	clear(): void
+	/**
+	 * Returns an immutable JSON-portable snapshot of this sketch's registers and count.
+	 *
+	 * @returns Snapshot matching `QuantileSketchSnapshot` conventions
+	 */
+	snapshot(): CardinalitySketchSnapshot
+}

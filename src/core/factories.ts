@@ -1,4 +1,6 @@
 import type {
+	CardinalitySketchInterface,
+	CardinalitySketchOptions,
 	DatabaseInterface,
 	DatabaseOptions,
 	DriverInterface,
@@ -8,6 +10,7 @@ import type {
 	QuantileSketchOptions,
 	TableMap,
 } from './types.js'
+import { CardinalitySketch } from './CardinalitySketch.js'
 import { Database } from './Database.js'
 import { InMemoryDriver } from './drivers/InMemoryDriver.js'
 import { FrequencySketch } from './FrequencySketch.js'
@@ -108,4 +111,25 @@ export function createQuantileSketch(options?: QuantileSketchOptions): QuantileS
  */
 export function createFrequencySketch(options?: FrequencySketchOptions): FrequencySketchInterface {
 	return new FrequencySketch(options)
+}
+
+/**
+ * Creates a HyperLogLog distinct-cardinality sketch with bounded byte register storage.
+ *
+ * @param options - Optional register exponent `precision` in `[4, 16]` (default `12` = `4,096 B`) and `snapshot`
+ * @returns A fresh {@link CardinalitySketchInterface}
+ *
+ * @example
+ * ```ts
+ * import { createCardinalitySketch } from '@orkestrel/database'
+ *
+ * const sketch = createCardinalitySketch({ precision: 12 })
+ * sketch.add('row-1')
+ * sketch.estimate()
+ * ```
+ */
+export function createCardinalitySketch(
+	options?: CardinalitySketchOptions,
+): CardinalitySketchInterface {
+	return new CardinalitySketch(options)
 }
