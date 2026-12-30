@@ -1876,3 +1876,106 @@ describe('JSONDriver — batch fallback', () => {
 		}
 	})
 })
+
+describe('JSONDriver — blob columns', () => {
+	const blobSchema: readonly TableSchema[] = [
+		{
+			name: 'blobs',
+			primary: 'id',
+			columns: [
+				{ name: 'id', storage: 'text', optional: false, nullable: false },
+				{ name: 'bytes', storage: 'blob', optional: true, nullable: true },
+			],
+			indexes: [],
+		},
+	]
+
+	it('persists Uint8Array blob columns as canonical base64 and restores bytes across reopen', async () => {
+		const temp = tempDatabasePath()
+		const driver = createJSONDriver(temp.path)
+		try {
+			await driver.open(blobSchema)
+			const filled = new Uint8Array([0, 1, 127, 128, 255])
+			await driver.write('blobs', 'b1', { id: 'b1', bytes: filled })
+			await driver.write('blobs', 'b2', { id: 'b2', bytes: new Uint8Array(0) })
+			await driver.write('blobs', 'b3', { id: 'b3', bytes: null })
+			await driver.write('blobs', 'b4', { id: 'b4' })
+			filled[0] = 99
+
+			const live = await driver.read('blobs', 'b1')
+			expect(live?.bytes).toBeInstanceOf(Uint8Array)
+			expect(live?.bytes).toEqual(new Uint8Array([0, 1, 127, 128, 255]))
+
+			const disk: unknown = JSON.parse(await readFile(temp.path, 'utf-8'))
+			expect(disk).toEqual({
+				tables: {
+					blobs: [
+						{ id: 'b1', bytes: 'AAF/gP8=' },
+						{ id: 'b2', bytes: '' },
+						{ id: 'b3', bytes: null },
+						{ id: 'b4' },
+					],
+				},
+			})
+			await driver.close()
+
+			const reopened = createJSONDriver(temp.path)
+			try {
+				await reopened.open(blobSchema)
+				const r1 = await reopened.read('blobs', 'b1')
+				const r2 = await reopened.read('blobs', 'b2')
+				const r3 = await reopened.read('blobs', 'b3')
+				const r4 = await reopened.read('blobs', 'b4')
+				expect(r1?.bytes).toBeInstanceOf(Uint8Array)
+				expect(r1?.bytes).toEqual(new Uint8Array([0, 1, 127, 128, 255]))
+				expect(r2?.bytes).toBeInstanceOf(Uint8Array)
+				expect(r2?.bytes).toEqual(new Uint8Array(0))
+				expect(r3).toEqual({ id: 'b3', bytes: null })
+				expect(r4).toEqual({ id: 'b4' })
+				expect('bytes' in (r4 ?? {})).toBe(false)
+			} finally {
+				await reopened.close()
+			}
+		} finally {
+			temp.cleanup()
+		}
+	})
+
+	it.each([
+		['legacy object bytes', { '0': 0, '1': 1 }],
+		['numeric blob value', 123],
+		['invalid base64 alphabet', 'not!base64'],
+		['non-canonical trailing bits', 'aa=='],
+	])('rejects %s in a declared blob column on open', async (_label, badValue) => {
+		const temp = tempDatabasePath()
+		try {
+			await writeFile(
+				temp.path,
+				JSON.stringify({ tables: { blobs: [{ id: 'b1', bytes: badValue }] } }),
+				'utf-8',
+			)
+			const driver = createJSONDriver(temp.path)
+			await expect(driver.open(blobSchema)).rejects.toMatchObject({ code: 'DRIVER' })
+		} finally {
+			temp.cleanup()
+		}
+	})
+
+	it('rejects writing a non-Uint8Array value to a declared blob column and restores memory', async () => {
+		const temp = tempDatabasePath()
+		const driver = createJSONDriver(temp.path)
+		try {
+			await driver.open(blobSchema)
+			await driver.write('blobs', 'b1', { id: 'b1', bytes: new Uint8Array([1, 2, 3]) })
+			await expect(
+				driver.write('blobs', 'b1', { id: 'b1', bytes: 'AAF/gP8=' }),
+			).rejects.toMatchObject({ code: 'DRIVER' })
+			const restored = await driver.read('blobs', 'b1')
+			expect(restored?.bytes).toBeInstanceOf(Uint8Array)
+			expect(restored?.bytes).toEqual(new Uint8Array([1, 2, 3]))
+		} finally {
+			await driver.close()
+			temp.cleanup()
+		}
+	})
+})

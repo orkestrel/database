@@ -12,7 +12,7 @@ import type {
 	StorageInterface,
 	TableSchema,
 } from './types.js'
-import { attempt, isFiniteNumber, isRecord, settle } from '@orkestrel/contract'
+import { attempt, isFiniteNumber, isRecord, isUint8Array, settle } from '@orkestrel/contract'
 import { cloneMigrationInput, normalizeDriverSchema } from './cloners.js'
 import {
 	CONFORMANCE_POSTS_SCHEMA,
@@ -1144,6 +1144,67 @@ export async function* scanDriver(
 		}
 	} catch (error) {
 		yield buildFailureFinding('nested-roundtrip', error)
+	}
+
+	// i2. declared blob column round-trip (filled and empty Uint8Array, read and scan, isolated).
+	try {
+		const blobSchema: readonly TableSchema[] = [
+			{
+				name: 'blobs',
+				primary: 'id',
+				columns: [
+					{ name: 'id', storage: 'text', optional: false, nullable: false },
+					{ name: 'bytes', storage: 'blob', optional: false, nullable: false },
+				],
+				indexes: [],
+			},
+		]
+		const driver = factory()
+		await driver.open(blobSchema)
+		const expectedFilled = new Uint8Array([0, 1, 127, 128, 255])
+		const callerFilled = new Uint8Array([0, 1, 127, 128, 255])
+		const expectedEmpty = new Uint8Array(0)
+		await driver.write('blobs', 'b1', { id: 'b1', bytes: callerFilled })
+		await driver.write('blobs', 'b2', { id: 'b2', bytes: expectedEmpty })
+		callerFilled[0] = 99
+		const readFilled = await driver.read('blobs', 'b1')
+		const readEmpty = await driver.read('blobs', 'b2')
+		const scannedRows = await Array.fromAsync(driver.scan('blobs'))
+		await driver.close()
+		const filledRead = readFilled?.bytes
+		const emptyRead = readEmpty?.bytes
+		const scannedFilled = scannedRows[0]?.bytes
+		const scannedEmpty = scannedRows[1]?.bytes
+		const filledOk =
+			isUint8Array(filledRead) &&
+			filledRead.length === expectedFilled.length &&
+			expectedFilled.every((byte, index) => filledRead[index] === byte)
+		const emptyOk = isUint8Array(emptyRead) && emptyRead.length === 0
+		const scanFilledOk =
+			scannedRows.length === 2 &&
+			isUint8Array(scannedFilled) &&
+			scannedFilled.length === expectedFilled.length &&
+			expectedFilled.every((byte, index) => scannedFilled[index] === byte)
+		const scanEmptyOk = isUint8Array(scannedEmpty) && scannedEmpty.length === 0
+		if (!filledOk || !emptyOk || !scanFilledOk || !scanEmptyOk) {
+			yield {
+				check: 'blob-roundtrip',
+				message: 'a declared blob column must round-trip Uint8Array bytes unchanged',
+				context: {
+					table: 'blobs',
+					expected: { filled: [...expectedFilled], empty: [] },
+					actual: {
+						readFilled: isUint8Array(filledRead) ? [...filledRead] : filledRead,
+						readEmpty: isUint8Array(emptyRead) ? [...emptyRead] : emptyRead,
+						scannedCount: scannedRows.length,
+						scannedFilled: isUint8Array(scannedFilled) ? [...scannedFilled] : scannedFilled,
+						scannedEmpty: isUint8Array(scannedEmpty) ? [...scannedEmpty] : scannedEmpty,
+					},
+				},
+			}
+		}
+	} catch (error) {
+		yield buildFailureFinding('blob-roundtrip', error)
 	}
 
 	// j. migrate (presence-gated): column.remove strips rows; unknown tables fail.

@@ -93,6 +93,7 @@
 		"test:tree": "vitest run --config vite.config.ts --no-cache --project tree"
 	},
 	"dependencies": {
+		"@orkestrel/codec": "^0.0.22",
 		"@orkestrel/contract": "^0.0.34",
 		"@orkestrel/emitter": "^0.0.26",
 		"@orkestrel/indexeddb": "^0.0.29",

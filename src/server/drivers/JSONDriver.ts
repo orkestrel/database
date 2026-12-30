@@ -27,7 +27,8 @@ import {
 	ScopedStorage,
 	StorageJournal,
 } from '@src/core'
-import { attempt, isArray, isRecord, settle } from '@orkestrel/contract'
+import { decodeBase64, encodeBase64 } from '@orkestrel/codec'
+import { attempt, isArray, isRecord, isString, isUint8Array, settle } from '@orkestrel/contract'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { JSONTransaction } from '../JSONTransaction.js'
@@ -47,7 +48,10 @@ import { matchesAbsentPath } from '../helpers.js'
  * [name]: rows } }` — `metadata` is present only once the store has been `stamp`ed
  * (an unstamped store omits `metadata`); a per-table array of rows, each row carrying its own
  * primary (the table contract), so the key is recovered on load with
- * {@link extractKey} and the file need not store it. The parsed JSON crosses the
+ * {@link extractKey} and the file need not store it. Declared `blob` columns hold
+ * `Uint8Array` values in memory, serialize to canonical RFC 4648 base64 strings on
+ * disk through `@orkestrel/codec`, and fail closed with `DRIVER` if a stored cell
+ * is neither `null`/absent nor canonical base64. The parsed JSON crosses the
  * boundary as `unknown` and is narrowed with {@link isRecord} / {@link extractKey},
  * never asserted. A read that reports no document there starts empty —
  * `ENOENT` for a plain absence, and `ENOTDIR` for a path whose parent is not a
@@ -582,6 +586,9 @@ export class JSONDriver implements DriverInterface {
 					aspect: 'container',
 				})
 			}
+			const blobColumns = table.columns
+				.filter((column) => column.storage === 'blob')
+				.map((column) => column.name)
 			const keys = new Set<Key>()
 			for (const [index, entry] of rows.entries()) {
 				if (!isRecord(entry)) {
@@ -610,7 +617,7 @@ export class JSONDriver implements DriverInterface {
 					})
 				}
 				keys.add(key)
-				await memory.write(table.name, key, entry)
+				await memory.write(table.name, key, this.#decodeRow(table, entry, index, blobColumns))
 			}
 		}
 	}
@@ -749,9 +756,12 @@ export class JSONDriver implements DriverInterface {
 				tables[table.name] = rows
 				continue
 			}
+			const blobColumns = table.columns
+				.filter((column) => column.storage === 'blob')
+				.map((column) => column.name)
 			for await (const row of memory.scan(table.name)) {
 				checkAbort(signal)
-				rows.push(row)
+				rows.push(this.#encodeRow(table, row, blobColumns))
 			}
 			tables[table.name] = rows
 		}
@@ -775,6 +785,62 @@ export class JSONDriver implements DriverInterface {
 		}
 		const renamed = await settle(() => rename(temp, this.#path))
 		if (!renamed.success) await this.#persistFailure(renamed.error, temp)
+	}
+
+	#encodeRow(table: TableSchema, row: Row, blobColumns: readonly string[]): Row {
+		if (blobColumns.length === 0) return row
+		const encoded: Record<string, unknown> = { ...row }
+		for (const column of blobColumns) {
+			if (!Object.hasOwn(row, column)) continue
+			const value = row[column]
+			if (value === undefined || value === null) continue
+			if (!isUint8Array(value)) {
+				throw new DatabaseError('DRIVER', 'Declared blob column must hold a Uint8Array', {
+					path: this.#path,
+					table: table.name,
+					column,
+					aspect: 'blob',
+				})
+			}
+			encoded[column] = encodeBase64(value)
+		}
+		return encoded
+	}
+
+	#decodeRow(
+		table: TableSchema,
+		entry: Readonly<Record<string, unknown>>,
+		index: number,
+		blobColumns: readonly string[],
+	): Row {
+		if (blobColumns.length === 0) return entry
+		const decoded: Record<string, unknown> = { ...entry }
+		for (const column of blobColumns) {
+			if (!Object.hasOwn(entry, column)) continue
+			const value = entry[column]
+			if (value === undefined || value === null) continue
+			if (!isString(value)) {
+				throw new DatabaseError('DRIVER', 'Stored JSON blob value is not a base64 string', {
+					path: this.#path,
+					table: table.name,
+					index,
+					column,
+					aspect: 'blob',
+				})
+			}
+			const bytes = decodeBase64(value)
+			if (bytes === undefined) {
+				throw new DatabaseError('DRIVER', 'Stored JSON blob value is invalid base64', {
+					path: this.#path,
+					table: table.name,
+					index,
+					column,
+					aspect: 'blob',
+				})
+			}
+			decoded[column] = bytes
+		}
+		return decoded
 	}
 
 	async #persistFailure(cause: unknown, temp: string): Promise<never> {

@@ -655,6 +655,7 @@ describe('scanDriver', () => {
 			'batch',
 			'non-id-primary',
 			'nested-roundtrip',
+			'blob-roundtrip',
 			'migrate',
 			'stream',
 			'transaction',
