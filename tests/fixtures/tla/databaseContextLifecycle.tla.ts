@@ -1,7 +1,7 @@
-// Traces: src/core/DatabaseContext.ts:155-208
-// Traces: src/core/DatabaseContext.ts:229-286
+// Traces: src/core/DatabaseContext.ts:156-208
+// Traces: src/core/DatabaseContext.ts:230-286
 // Traces: src/core/DatabaseContext.ts:341-372
-// Traces: src/core/DatabaseContext.ts:427-436
+// Traces: src/core/DatabaseContext.ts:431-442
 
 interface DatabaseContextLifecycleState {
 	status: 'idle' | 'open' | 'closed'
@@ -70,10 +70,9 @@ export function startSecondClose(): void {
 		state.secondClose = 'waiting'
 		return
 	}
-	if (state.closing === 'done') {
-		state.secondCloseFinishedAt = state.closing
-		state.secondClose = 'done'
-	}
+	if (state.closing === 'idle') return
+	state.secondCloseFinishedAt = state.closing
+	state.secondClose = 'done'
 }
 
 export function finishClose(): void {

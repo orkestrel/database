@@ -3724,8 +3724,8 @@ export const TLA_CASES: readonly TLACase[] = Object.freeze([
 			}),
 			Object.freeze({
 				target: 'failedInitialStaysConsumed',
-				from: "state.failedBeforeRetry = 'yes'\n\tstate.c1Phase = 'failed'",
-				to: "state.failedBeforeRetry = 'yes'\n\tstate.initial = 'yes'\n\tstate.c1Phase = 'failed'",
+				from: "if (state.initial === 'yes') {\n\t\tstate.initial = 'no'\n\t\tif (state.initialBypasses < 2) state.initialBypasses += 1\n\t\tstate.c1Phase = 'running'",
+				to: "if (state.initial === 'yes') {\n\t\tif (state.initialBypasses < 2) state.initialBypasses += 1\n\t\tstate.c1Phase = 'running'",
 			}),
 		]),
 	}),
@@ -3743,8 +3743,8 @@ export const TLA_CASES: readonly TLACase[] = Object.freeze([
 		controls: Object.freeze([
 			Object.freeze({
 				target: 'noEarlySecondClose',
-				from: "if (state.closing === 'draining') {\n\t\tstate.secondClose = 'waiting'\n\t\treturn\n\t}",
-				to: "if (state.closing === 'draining') {\n\t\tstate.secondCloseFinishedAt = state.closing\n\t\tstate.secondClose = 'done'\n\t\treturn\n\t}",
+				from: "\t\tstate.secondClose = 'waiting'\n\t\treturn\n",
+				to: "\t\tstate.secondClose = 'waiting'\n",
 			}),
 			Object.freeze({
 				target: 'noOpenAfterClose',
@@ -3825,7 +3825,7 @@ export const TLA_CASES: readonly TLACase[] = Object.freeze([
 		subjects: Object.freeze(['src/server/drivers/JSONDriver.ts']),
 		deadlock: false,
 		invariants: Object.freeze(['noConcurrentWriters', 'noRootDuringTx', 'noCommitAfterPreAbort']),
-		states: 32,
+		states: 35,
 		controls: Object.freeze([
 			Object.freeze({
 				target: 'noConcurrentWriters',

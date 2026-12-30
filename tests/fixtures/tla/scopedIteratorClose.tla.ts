@@ -4,7 +4,7 @@ interface ScopedIteratorCloseState {
 	accepting: 'yes' | 'no'
 	cleaned: 'no' | 'yes'
 	nextPhase: 'idle' | 'waitingReady' | 'done' | 'stopped'
-	sourceNextAt: 'none' | 'open' | 'cleaned'
+	sourceNextAt: 'none' | 'no' | 'yes'
 	returnCalls: 0 | 1 | 2
 }
 
@@ -31,12 +31,11 @@ export function startNext(): void {
 
 export function finishReady(): void {
 	if (state.nextPhase !== 'waitingReady') return
-	const cleanedBefore = state.cleaned
 	if (state.cleaned === 'yes') {
 		state.nextPhase = 'stopped'
 		return
 	}
-	state.sourceNextAt = cleanedBefore === 'no' ? 'open' : 'cleaned'
+	state.sourceNextAt = state.cleaned
 	state.nextPhase = 'done'
 }
 
@@ -56,7 +55,7 @@ export function closeAdmission(): void {
 }
 
 export function noSourceNextAfterClean(): boolean {
-	return state.sourceNextAt !== 'cleaned'
+	return state.sourceNextAt !== 'yes'
 }
 
 export function returnAtMostOnce(): boolean {

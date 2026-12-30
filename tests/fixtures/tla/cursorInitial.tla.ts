@@ -42,14 +42,10 @@ export function finishC1(): void {
 
 export function beginC2(): void {
 	if (state.c2Phase !== 'idle') return
-	const initialBefore = state.initial
-	const failedBefore = state.failedBeforeRetry
 	if (state.initial === 'yes') {
+		state.untrackedAfterFailure = state.failedBeforeRetry
 		state.initial = 'no'
 		if (state.initialBypasses < 2) state.initialBypasses += 1
-		if (failedBefore === 'yes' && initialBefore === 'yes') {
-			state.untrackedAfterFailure = 'yes'
-		}
 	}
 	state.c2Phase = 'running'
 }

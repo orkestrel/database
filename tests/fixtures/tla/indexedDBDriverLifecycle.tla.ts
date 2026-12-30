@@ -1,6 +1,6 @@
-// Traces: src/browser/drivers/IndexedDBDriver.ts:142-228
-// Traces: src/browser/drivers/IndexedDBDriver.ts:508-587
-// Traces: src/browser/drivers/IndexedDBDriver.ts:1084-1109
+// Traces: src/browser/drivers/IndexedDBDriver.ts:143-228
+// Traces: src/browser/drivers/IndexedDBDriver.ts:624-654
+// Traces: src/browser/drivers/IndexedDBDriver.ts:1166-1172
 
 interface IndexedDBDriverLifecycleState {
 	epoch: 0 | 1 | 2 | 3
@@ -9,7 +9,7 @@ interface IndexedDBDriverLifecycleState {
 	open2Phase: 'idle' | 'pending' | 'connected' | 'aborted'
 	open2Epoch: 0 | 1 | 2 | 3
 	publishedFrom: 'none' | 'open1' | 'open2'
-	open1PublishedStale: 'no' | 'yes'
+	epochAtPublish1: 0 | 1 | 2 | 3
 	closed: 'no' | 'yes'
 }
 
@@ -20,7 +20,7 @@ const state: IndexedDBDriverLifecycleState = {
 	open2Phase: 'idle',
 	open2Epoch: 0,
 	publishedFrom: 'none',
-	open1PublishedStale: 'no',
+	epochAtPublish1: 0,
 	closed: 'no',
 }
 
@@ -49,12 +49,11 @@ export function closeDriver(): void {
 
 export function finishOpen1(): void {
 	if (state.open1Phase !== 'pending') return
-	const epochBefore = state.epoch
 	if (state.epoch !== state.open1Epoch) {
 		state.open1Phase = 'aborted'
 		return
 	}
-	if (epochBefore !== state.open1Epoch) state.open1PublishedStale = 'yes'
+	state.epochAtPublish1 = state.epoch
 	state.publishedFrom = 'open1'
 	state.open1Phase = 'connected'
 }
@@ -70,7 +69,7 @@ export function finishOpen2(): void {
 }
 
 export function noStaleEpochPublish(): boolean {
-	return state.open1PublishedStale === 'no'
+	return state.open1Phase !== 'connected' || state.epochAtPublish1 === state.open1Epoch
 }
 
 export function noPublishWhileClosed(): boolean {
