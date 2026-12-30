@@ -3711,6 +3711,25 @@ export async function executeCursorLifecycleScenarios(): Promise<void> {
 /** Lists the bounded TLA-ts concurrency specifications and their planted negative controls. */
 export const TLA_CASES: readonly TLACase[] = Object.freeze([
 	Object.freeze({
+		name: 'cursorInitial',
+		subjects: Object.freeze(['src/core/Cursor.ts']),
+		deadlock: false,
+		invariants: Object.freeze(['atMostOneInitialBypass', 'failedInitialStaysConsumed']),
+		states: 18,
+		controls: Object.freeze([
+			Object.freeze({
+				target: 'atMostOneInitialBypass',
+				from: "if (state.initial === 'yes') {\n\t\tstate.initial = 'no'\n\t\tif (state.initialBypasses < 2) state.initialBypasses += 1\n\t\tstate.c1Phase = 'running'",
+				to: "if (state.initial === 'yes') {\n\t\tif (state.initialBypasses < 2) state.initialBypasses += 1\n\t\tstate.c1Phase = 'running'",
+			}),
+			Object.freeze({
+				target: 'failedInitialStaysConsumed',
+				from: "state.failedBeforeRetry = 'yes'\n\tstate.c1Phase = 'failed'",
+				to: "state.failedBeforeRetry = 'yes'\n\tstate.initial = 'yes'\n\tstate.c1Phase = 'failed'",
+			}),
+		]),
+	}),
+	Object.freeze({
 		name: 'databaseContextLifecycle',
 		subjects: Object.freeze(['src/core/DatabaseContext.ts']),
 		deadlock: false,
@@ -3720,7 +3739,7 @@ export const TLA_CASES: readonly TLACase[] = Object.freeze([
 			'noReconcileAfterClose',
 			'noTxEnterAfterAbort',
 		]),
-		states: 224,
+		states: 630,
 		controls: Object.freeze([
 			Object.freeze({
 				target: 'noEarlySecondClose',
@@ -3739,8 +3758,8 @@ export const TLA_CASES: readonly TLACase[] = Object.freeze([
 			}),
 			Object.freeze({
 				target: 'noTxEnterAfterAbort',
-				from: "if (state.txSignal === 'aborted') {\n\t\tstate.txPhase = 'aborted'\n\t\treturn\n\t}",
-				to: '',
+				from: "export function finishConnect(): void {\n\tif (state.txPhase !== 'connecting') return\n\tif (state.txSignal === 'aborted') {\n\t\tstate.txPhase = 'aborted'\n\t\treturn\n\t}",
+				to: "export function finishConnect(): void {\n\tif (state.txPhase !== 'connecting') return",
 			}),
 		]),
 	}),
@@ -3749,7 +3768,7 @@ export const TLA_CASES: readonly TLACase[] = Object.freeze([
 		subjects: Object.freeze(['src/core/StorageJournal.ts']),
 		deadlock: false,
 		invariants: Object.freeze(['priorNeverSeesPostClear', 'restorePreservesPreTxRow']),
-		states: 36,
+		states: 42,
 		controls: Object.freeze([
 			Object.freeze({
 				target: 'priorNeverSeesPostClear',
@@ -3787,7 +3806,7 @@ export const TLA_CASES: readonly TLACase[] = Object.freeze([
 		subjects: Object.freeze(['src/browser/drivers/IndexedDBDriver.ts']),
 		deadlock: false,
 		invariants: Object.freeze(['noStaleEpochPublish', 'noPublishWhileClosed']),
-		states: 16,
+		states: 26,
 		controls: Object.freeze([
 			Object.freeze({
 				target: 'noStaleEpochPublish',
@@ -3796,7 +3815,7 @@ export const TLA_CASES: readonly TLACase[] = Object.freeze([
 			}),
 			Object.freeze({
 				target: 'noPublishWhileClosed',
-				from: "state.epoch = state.epoch === 0 ? 1 : 2\n\tstate.closed = 'yes'",
+				from: "if (state.epoch < 3) state.epoch += 1\n\tstate.closed = 'yes'",
 				to: "state.closed = 'yes'",
 			}),
 		]),

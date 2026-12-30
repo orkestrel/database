@@ -1302,6 +1302,7 @@ describe('TLA_CASES', () => {
 				left.localeCompare(right, 'en'),
 			),
 		).toStrictEqual([
+			'cursorInitial',
 			'databaseContextLifecycle',
 			'indexedDBDriverLifecycle',
 			'jsonDriverQueue',

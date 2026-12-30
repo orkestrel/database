@@ -12,7 +12,7 @@ interface DatabaseContextLifecycleState {
 	openAcceptedAt: 'none' | 'idle' | 'open' | 'closed'
 	reconcilePhase: 'idle' | 'checking' | 'applied' | 'aborted'
 	reconcileAppliedAt: 'none' | 'idle' | 'open' | 'closed'
-	txPhase: 'idle' | 'draining' | 'entered' | 'aborted'
+	txPhase: 'idle' | 'draining' | 'connecting' | 'inScope' | 'restoring' | 'committed' | 'aborted'
 	txSignal: 'active' | 'aborted'
 	txEnteredAt: 'none' | 'active' | 'aborted'
 }
@@ -95,14 +95,38 @@ export function abortTx(): void {
 	state.txSignal = 'aborted'
 }
 
-export function enterTx(): void {
+export function finishDrain(): void {
 	if (state.txPhase !== 'draining') return
 	if (state.txSignal === 'aborted') {
 		state.txPhase = 'aborted'
 		return
 	}
+	state.txPhase = 'connecting'
+}
+
+export function finishConnect(): void {
+	if (state.txPhase !== 'connecting') return
+	if (state.txSignal === 'aborted') {
+		state.txPhase = 'aborted'
+		return
+	}
 	state.txEnteredAt = state.txSignal
-	state.txPhase = 'entered'
+	state.txPhase = 'inScope'
+}
+
+export function commitTx(): void {
+	if (state.txPhase !== 'inScope') return
+	state.txPhase = 'committed'
+}
+
+export function failScope(): void {
+	if (state.txPhase !== 'inScope') return
+	state.txPhase = 'restoring'
+}
+
+export function finishRestore(): void {
+	if (state.txPhase !== 'restoring') return
+	state.txPhase = 'aborted'
 }
 
 export function noEarlySecondClose(): boolean {

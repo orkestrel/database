@@ -31,11 +31,12 @@ export function startNext(): void {
 
 export function finishReady(): void {
 	if (state.nextPhase !== 'waitingReady') return
+	const cleanedBefore = state.cleaned
 	if (state.cleaned === 'yes') {
 		state.nextPhase = 'stopped'
 		return
 	}
-	state.sourceNextAt = state.cleaned === 'no' ? 'open' : 'cleaned'
+	state.sourceNextAt = cleanedBefore === 'no' ? 'open' : 'cleaned'
 	state.nextPhase = 'done'
 }
 

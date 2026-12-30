@@ -52,14 +52,8 @@ export class Cursor<T = Row> implements CursorInterface<T> {
 
 	next(): Promise<void> {
 		if (this.#initial) {
-			const initial = this.#queue(() => this.#advance())
-			initial.then(
-				() => {
-					this.#initial = false
-				},
-				() => {},
-			)
-			return initial
+			this.#initial = false
+			return this.#queue(() => this.#advance())
 		}
 		return this.#track(() => this.#queue(() => this.#advance()))
 	}

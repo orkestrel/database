@@ -312,6 +312,78 @@ describe('Cursor — options', () => {
 		expect(tracked.count).toBe(2)
 	})
 
+	it('consumes initial synchronously across concurrent next() calls so only the first bypasses track', async () => {
+		const entered = Promise.withResolvers<void>()
+		const release = Promise.withResolvers<void>()
+		const tracked = new DatabaseCounter()
+		const reads = new DatabaseCounter()
+		const cursor = new Cursor<Row>(['u1', 'u2'], {
+			read: async () => {
+				reads.next()
+				if (reads.count === 1) {
+					entered.resolve()
+					await release.promise
+				}
+				return { id: `u${reads.count}` }
+			},
+			update: async () => true,
+			remove: async () => true,
+			track: (operation) => {
+				tracked.next()
+				return operation()
+			},
+			initial: true,
+		})
+		const first = cursor.next()
+		await entered.promise
+		const second = cursor.next()
+		const third = cursor.next()
+		release.resolve()
+		await Promise.all([first, second, third])
+		expect(tracked.count).toBe(2)
+	})
+
+	it('consumes initial synchronously even when the first read rejects once or repeatedly', async () => {
+		const trackedOnce = new DatabaseCounter()
+		const readsOnce = new DatabaseCounter()
+		const once = new Cursor<Row>(['u1', 'u2'], {
+			read: async () => {
+				readsOnce.next()
+				if (readsOnce.count === 1) throw new Error('transient read fault')
+				return { id: 'u2' }
+			},
+			update: async () => true,
+			remove: async () => true,
+			track: (operation) => {
+				trackedOnce.next()
+				return operation()
+			},
+			initial: true,
+		})
+		await expect(once.next()).rejects.toThrow('transient read fault')
+		await once.next()
+		await once.next()
+		expect(trackedOnce.count).toBe(2)
+
+		const trackedAlways = new DatabaseCounter()
+		const always = new Cursor<Row>(['u1', 'u2', 'u3'], {
+			read: async () => {
+				throw new Error('persistent read fault')
+			},
+			update: async () => true,
+			remove: async () => true,
+			track: (operation) => {
+				trackedAlways.next()
+				return operation()
+			},
+			initial: true,
+		})
+		await expect(always.next()).rejects.toThrow('persistent read fault')
+		await expect(always.next()).rejects.toThrow('persistent read fault')
+		await expect(always.next()).rejects.toThrow('persistent read fault')
+		expect(trackedAlways.count).toBe(2)
+	})
+
 	it('refuses an initial option that is no boolean as a VALIDATION error', () => {
 		const error = captureError(() =>
 			Reflect.construct(Cursor, [
