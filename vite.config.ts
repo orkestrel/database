@@ -23,6 +23,7 @@ const optimizeDeps = {
 	include: [
 		'@orkestrel/test',
 		'@orkestrel/test/browser',
+		'@orkestrel/codec',
 		'@orkestrel/contract',
 		'@orkestrel/emitter',
 		'@orkestrel/indexeddb',
