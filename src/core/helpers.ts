@@ -993,7 +993,11 @@ export function collectScalars(values: readonly unknown[]): ReadonlySet<unknown>
  * / `any` / `none`) uses {@link equalsValue}, structural equality with SameValueZero
  * leaves, so `NaN` equals `NaN` under `equals` / `any`. `any` and `none` test the field
  * through {@link matchesListed}. `like` / `glob` / `starts` / `ends` match only strings;
- * `absent` / `present` test nullishness. Total — a type mismatch is a non-match.
+ * `absent` / `present` test nullishness. A type mismatch never throws (only a `like` or `glob`
+ * pattern longer than `MAX_PATTERN_LENGTH` on a string field throws `VALIDATION`): a pattern
+ * operator matches no non-string, and a range operator orders an absent, `null`, or unlike-typed
+ * value by {@link compareValues} instead of refusing it, so a row with no `age` satisfies
+ * `below 18`.
  *
  * @param row - The row to test
  * @param condition - The condition to apply

@@ -242,6 +242,9 @@ describe('matchesCondition', () => {
 		expect(matchesCondition(row, buildCondition('tag', 'absent', []))).toBe(true)
 		expect(matchesCondition(row, buildCondition('age', 'present', []))).toBe(true)
 		expect(matchesCondition(row, buildCondition('tag', 'present', []))).toBe(false)
+		expect(
+			matchesCondition({}, { column: 'age', operator: 'below', values: [18], connector: 'and' }),
+		).toBe(true)
 	})
 
 	it('applies structural equality (`equalsValue`) rather than total-order rank for `equals`, `not`, `any`, and `none`', () => {

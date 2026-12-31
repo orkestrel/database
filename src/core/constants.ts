@@ -73,7 +73,7 @@ export const MAX_PATTERN_LENGTH = 1024
  * ```ts
  * import { NULLISH_OPERATORS } from '@orkestrel/database'
  *
- * NULLISH_OPERATORS.includes('above') // false — a range operator refuses `null`
+ * NULLISH_OPERATORS.includes('above') // false — a range operator refuses a `null` operand on typed top-level columns
  * ```
  */
 export const NULLISH_OPERATORS: readonly ConditionOperator[] = Object.freeze([

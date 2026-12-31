@@ -1149,9 +1149,14 @@ These invariants hold across the core database source tree ↔ this guide:
    aggregate it plans stays residual.
 
 4. **Total query helpers; the equality family is structural, not ranked.**
-   `compareValues`, `matchesCondition`, and `matchesQuery` never throw — a
-   type mismatch is a non-match there, which invariant 15 keeps from any read of a table,
-   and the comparator is a total order (it
+   On type mismatches, `compareValues`, `matchesCondition`, and `matchesQuery`
+   never throw (only a `like` or `glob` pattern longer than
+   `MAX_PATTERN_LENGTH` on a string field throws `VALIDATION`): a pattern
+   operator matches no non-string, and a range operator orders an absent,
+   `null`, or unlike-typed value through `compareValues` (which invariant 15
+   keeps from reads with `null` or `undefined` operands on typed top-level
+   columns `text`, `integer`, `real`, and `boolean`, not on `json`, `blob`, or
+   nested paths). The comparator is a total order (it
    never returns `NaN`), mirroring the contracts guards' totality (see
    `.claude/rules/patterns.md` § Validation and contracts). The range
    operators (`above` / `below` / `from` / `to` /
