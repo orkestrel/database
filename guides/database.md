@@ -1407,10 +1407,11 @@ These invariants hold across the core database source tree ↔ this guide:
     and `offset` are nonnegative integers, and every object refuses an undeclared key. A pass
     over the table's columns holds the schema facts: the leading column of a condition, an
     ordering term, and the aggregate column is declared; a nested path descends only a
-    `json` column; an operand matches its column's storage class (a string for `text`, a
-    number for `integer` and `real`, a boolean for `boolean`, any value on `json`); `null`
-    stands only on a nullable column and `undefined` only on an optional one, each for
-    `equals`, `not`, `any`, and `none`, never under a range operator; `like`, `glob`,
+    `json` column; on a top-level `text`, `integer`, `real`, or `boolean` column, an operand
+    matches its storage class (a string for `text`, a number for `integer` and `real`, a
+    boolean for `boolean`), and `null` stands only on a nullable column and `undefined` only
+    on an optional one, each for `equals`, `not`, `any`, and `none`, never under a range
+    operator (`json`, `blob`, and nested paths admit any well-formed value); `like`, `glob`,
     `starts`, and `ends` read a `text` or `json` column; the aggregate operation is one of
     `AGGREGATE_OPERATIONS`; and every string operand is well-formed UTF-16, on a `json`
     column and under a nested path too. The pass reads no refinement: integer-ness, bounds,
